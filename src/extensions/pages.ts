@@ -15,13 +15,51 @@ export const CUSTOM_COMPONENT_PREFIX = 'CustomComponent/';
 const ALL_MODES: readonly PageMode[] = ['list', 'create', 'edit', 'detail', 'singleton'];
 
 export const PAGES: readonly PageOverride[] = [
+  ...[
+    'OperationsDashboard',
+    'InboundHistory',
+    'OutboundHistory',
+    'MailArchive',
+    'OperationsAudit',
+    'OperationsAlerts',
+    'OperationsRetention',
+    'OperationsAlertRules',
+    'OperationsBranding',
+  ].map((name): PageOverride => ({
+    match: { customComponent: name },
+    component:
+      name === 'OperationsDashboard'
+        ? lazyPage(
+            () => import('@/features/operations/DashboardPage'),
+            (m) => m.DashboardPage,
+          )
+        : name === 'OperationsBranding'
+          ? lazyPage(
+              () => import('@/features/operations/BrandSettingsPage'),
+              (m) => m.BrandSettingsPage,
+            )
+          : name === 'OperationsRetention' || name === 'OperationsAlertRules'
+            ? lazyPage(
+                () => import('@/features/operations/OperationsSettingsPage'),
+                (m) => m.OperationsSettingsPage,
+              )
+            : lazyPage(
+                () => import('@/features/operations/OperationsPage'),
+                (m) => m.OperationsPage,
+              ),
+    gate: { permission: 'impersonate', allPermissions: ['sysAccountQuery'] },
+  })),
   {
     match: { customComponent: 'AllMail' },
     component: lazyPage(
       () => import('@/features/mailBrowser/MailBrowserPage'),
       (m) => m.MailBrowserPage,
     ),
-    gate: { permission: 'impersonate', backingObject: 'x:Account' },
+    gate: {
+      permission: 'impersonate',
+      allPermissions: ['sysAccountQuery', 'sysAccountGet', 'jmapEmailQuery', 'jmapEmailGet'],
+      backingObject: 'x:Account',
+    },
   },
   {
     match: { customComponent: 'LiveDelivery' },
@@ -83,8 +121,8 @@ export const PAGES: readonly PageOverride[] = [
     match: { object: 'x:Branding' },
     modes: ['singleton'],
     component: lazyPage(
-      () => import('@/features/branding/BrandingPage'),
-      (m) => m.BrandingPage,
+      () => import('@/features/operations/BrandSettingsPage'),
+      (m) => m.BrandSettingsPage,
     ),
   },
   {
@@ -139,6 +177,7 @@ export function pageObjectId(target: PageTarget): string | null {
 
 export type ResolvedPage =
   | { kind: 'loading' }
+  | { kind: 'forbidden' }
   | { kind: 'unknownComponent'; name: string }
   | { kind: 'unknownView' }
   | { kind: 'route'; viewName: string; component: PageComponent }
@@ -152,7 +191,11 @@ export function resolvePage(
 ): ResolvedPage {
   if (!viewName) return { kind: 'loading' };
   const route = matchRoutePage(viewName);
-  if (route) return { kind: 'route', viewName, component: route.component };
+  if (route) {
+    if (route.gate && ![route.gate.permission, ...(route.gate.allPermissions ?? [])].every(permissions.hasPermission))
+      return { kind: 'forbidden' };
+    return { kind: 'route', viewName, component: route.component };
+  }
   if (viewName.startsWith(CUSTOM_COMPONENT_PREFIX)) {
     return { kind: 'unknownComponent', name: viewName.slice(CUSTOM_COMPONENT_PREFIX.length) };
   }

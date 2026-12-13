@@ -218,7 +218,7 @@ export function MailBrowserPage() {
                     title="Email body"
                     sandbox=""
                     referrerPolicy="no-referrer"
-                    className="h-96 w-full rounded-md bg-white"
+                    className="h-96 w-full rounded-md bg-background"
                     srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">${body?.value ?? ''}`}
                   />
                 ) : (

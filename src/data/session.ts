@@ -18,6 +18,7 @@ import { useSchemaStore } from '@/stores/schemaStore';
 import { useAccountStore } from '@/stores/accountStore';
 import { setLocale } from '@/i18n';
 import { communitySchema } from '@/lib/communitySchema';
+import { operationsNavigation } from '@/features/operations/navigation';
 import { isCommunityEdition } from '@/lib/permissions';
 
 export interface SessionInfo {
@@ -64,17 +65,7 @@ export async function initializeSession(signal?: AbortSignal): Promise<true> {
   useAuthStore
     .getState()
     .setSession(info.accounts, info.primaryAccountId, info.apiUrl, info.maxObjectsInGet, info.maxObjectsInSet);
-  const mailSchema = {
-    ...schema,
-    layouts: schema.layouts.map((layout) =>
-      layout.name === 'Management'
-        ? {
-            ...layout,
-            items: [...layout.items, { link: { name: 'All mail', icon: 'mail', viewName: 'CustomComponent/AllMail' } }],
-          }
-        : layout,
-    ),
-  };
+  const mailSchema = operationsNavigation(schema);
   useSchemaStore.getState().setSchema(isCommunityEdition(account.edition) ? communitySchema(mailSchema) : mailSchema);
   useAccountStore.getState().setAccountInfo(account.permissions, account.edition, account.locale);
   setLocale(account.locale);

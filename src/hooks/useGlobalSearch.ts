@@ -86,7 +86,8 @@ export function useGlobalSearch(onAfterSelect?: () => void) {
       }
       if (isCommunity && (entry.enterprise || isLinkEnterprise(schema, entry.viewName))) return false;
       const custom = matchRoutePage(entry.viewName);
-      if (custom) return !custom.gate || hasPermission(custom.gate.permission);
+      if (custom)
+        return !custom.gate || [custom.gate.permission, ...(custom.gate.allPermissions ?? [])].every(hasPermission);
       const resolved = resolveObject(schema, entry.viewName);
       if (!resolved) return false;
       return hasObjectPermission(

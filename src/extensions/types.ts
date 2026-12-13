@@ -21,6 +21,7 @@ export type PageComponent = LazyExoticComponent<ComponentType<PageProps>>;
 
 export interface PageGate {
   permission: string;
+  allPermissions?: readonly string[];
   backingObject?: string;
   enterprise?: boolean;
 }

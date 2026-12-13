@@ -1,0 +1,593 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useOperationsAccess } from './access';
+
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import type { PageProps } from '@/extensions/types';
+import { errorMessage } from '@/lib/jmapErrors';
+import {
+  acknowledgeAlert,
+  archiveDownload,
+  EMPTY_FILTERS,
+  getArchive,
+  getConfig,
+  getOperations,
+  type Collection,
+  type OperationsFilters,
+  type OperationsRecord,
+} from './api';
+import {
+  ALERT_KINDS,
+  ALERT_STATUSES,
+  HISTORY_STATUSES,
+  STATUS_LABELS,
+  bytes,
+  count,
+  downloadBlob,
+  time,
+} from './model';
+import { AccessDenied, CollectionNotice, Coverage, QueryState, Status, WorkspaceHeader } from './shared';
+
+const PAGES: Record<string, { collection: Collection; title: string; description: string }> = {
+  InboundHistory: {
+    collection: 'inbound',
+    title: 'Inbound history',
+    description: 'Receive events, rejections and local delivery results. One message can have several events.',
+  },
+  OutboundHistory: {
+    collection: 'outbound',
+    title: 'Outbound history',
+    description:
+      'Delivery attempts and SMTP responses. A relay accepting a message does not confirm delivery to the final mailbox.',
+  },
+  MailArchive: {
+    collection: 'archive',
+    title: 'Archive',
+    description: 'Independent copies of accepted messages, retained separately from live mailboxes.',
+  },
+  OperationsAudit: {
+    collection: 'audit',
+    title: 'Audit',
+    description: 'Administrator actions and access to archived messages.',
+  },
+  OperationsAlerts: {
+    collection: 'alerts',
+    title: 'Alerts',
+    description: 'In-app alerts from configured rules. Acknowledgement does not resolve the underlying condition.',
+  },
+};
+const SELECT = 'h-10 rounded-md border bg-background px-3 text-sm';
+function MailSummary({ record }: { record: OperationsRecord }) {
+  return (
+    <>
+      <div className="font-medium">{record.subject || record.event || '(No subject)'}</div>
+      <div className="mt-1 break-all text-xs text-muted-foreground">
+        {record.from || '—'} → {record.to?.join(', ') || '—'}
+      </div>
+    </>
+  );
+}
+function RecordDetails({
+  record,
+  collection,
+  onRelated,
+}: {
+  record: OperationsRecord;
+  collection: Collection;
+  onRelated: (id: string) => void;
+}) {
+  const access = useOperationsAccess();
+  const archive = useQuery({
+    queryKey: ['operations', access.identity, 'archive-detail', record.id],
+    enabled: access.permitted && collection === 'archive',
+    queryFn: ({ signal }) => getArchive(record.id, signal),
+  });
+  const [exporting, setExporting] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+  async function download() {
+    setExporting(true);
+    setDownloadError('');
+    try {
+      downloadBlob(await archiveDownload(record.id), `archive-${record.id}.eml`);
+    } catch (error) {
+      setDownloadError(errorMessage(error));
+    } finally {
+      setExporting(false);
+    }
+  }
+  const fields =
+    collection === 'audit'
+      ? [
+          ['Actor', record.actor === undefined ? '—' : String(record.actor)],
+          ['Action', record.action],
+          ['Target', record.target],
+          ['Outcome', record.outcome],
+          ['Client IP', record.remoteIp],
+        ]
+      : collection === 'alerts'
+        ? [
+            ['Condition', record.kind && (ALERT_KINDS[record.kind as keyof typeof ALERT_KINDS] ?? record.kind)],
+            ['Observed value', record.kind === 'lowDiskSpace' ? bytes(record.value) : count(record.value)],
+            ['Threshold', record.kind === 'lowDiskSpace' ? bytes(record.threshold) : count(record.threshold)],
+            ['Rule', record.ruleId],
+            ['Last checked', time(record.lastEvaluatedAt)],
+            ['Acknowledged', time(record.acknowledgedAt)],
+            ['Resolved', time(record.resolvedAt)],
+          ]
+        : [
+            ['From', record.from],
+            ['To', record.to?.join(', ')],
+            ['Direction', record.direction],
+            ['Source IP', record.sourceIp || (record.status === 'accepted' ? record.remoteIp : undefined)],
+            ['Remote endpoint IP', record.remoteIp],
+            ['Recording', record.durability],
+            ['Event', record.event],
+            ['Queue ID', record.queueId],
+            ['Session ID', record.spanId],
+            ['Submission session', record.submissionSpanId],
+            ...(collection === 'archive'
+              ? [
+                  ['Size', bytes(record.size)],
+                  ['Retained until', time(record.expiresAt)],
+                  ['Content hash', record.blobHash],
+                ]
+              : []),
+          ];
+  return (
+    <div className="space-y-5">
+      <dl className="grid grid-cols-[minmax(5rem,8rem)_1fr] gap-x-4 gap-y-2 text-sm">
+        <dt className="text-muted-foreground">Time</dt>
+        <dd>{time(record.createdAt)}</dd>
+        <dt className="text-muted-foreground">Status</dt>
+        <dd>
+          <Status value={record.status ?? record.outcome} />
+        </dd>
+        {fields.map(([name, value]) => (
+          <div className="contents" key={name}>
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="break-all">{value || '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      {(record.queueId || record.spanId) && ['inbound', 'outbound'].includes(collection) && (
+        <Button variant="outline" size="sm" onClick={() => onRelated(record.queueId || record.spanId!)}>
+          Show related events
+        </Button>
+      )}
+      {collection === 'archive' && record.queueId && (
+        <Button variant="outline" size="sm" asChild>
+          <Link
+            to={`/Management/CustomComponent/${record.direction === 'inbound' ? 'InboundHistory' : 'OutboundHistory'}?text=${encodeURIComponent(record.queueId)}`}
+          >
+            View delivery events
+          </Link>
+        </Button>
+      )}
+      {record.details && (
+        <section>
+          <h3 className="mb-2 text-sm font-medium">Details</h3>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted p-3 font-mono text-xs">
+            {record.details}
+          </pre>
+        </section>
+      )}
+      {collection === 'archive' && (
+        <>
+          <QueryState loading={archive.isPending} error={archive.error} retry={() => void archive.refetch()} />
+          {archive.data && (
+            <section className="space-y-3 border-t pt-4">
+              <h3 className="font-medium">{archive.data.subject || record.subject || '(No subject)'}</h3>
+              <p className="break-all text-xs text-muted-foreground">
+                {archive.data.from} → {archive.data.to}
+              </p>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-sans text-sm">
+                {archive.data.text ||
+                  'No plain-text preview available. Download the original message to inspect its contents.'}
+              </pre>
+              {archive.data.parseError && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  The message preview could not be parsed. The original message is available for download.
+                </p>
+              )}
+              {archive.data.textTruncated && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Preview truncated. Download the original EML for the complete message.
+                </p>
+              )}
+              {!!archive.data.attachments.length && (
+                <div className="space-y-2 border-t pt-3">
+                  <h4 className="text-sm font-medium">Attachments</h4>
+                  {archive.data.attachments.map((attachment, index) => (
+                    <div key={`${attachment.name}-${index}`} className="flex justify-between gap-3 text-sm">
+                      <span className="break-all">{attachment.name || 'Unnamed attachment'}</span>
+                      <span className="shrink-0 text-muted-foreground">{bytes(attachment.size)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                The original EML includes all message parts and attachments. Opening and downloading archive entries are
+                audited.
+              </p>
+              <Button variant="outline" onClick={() => void download()} disabled={exporting}>
+                {exporting ? 'Downloading…' : 'Download original EML'}
+              </Button>
+            </section>
+          )}
+          {downloadError && (
+            <p role="alert" className="text-sm text-destructive">
+              {downloadError}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function OperationsPage({ viewName }: PageProps) {
+  const component = viewName.split('/').at(-1) ?? '';
+  const pageInfo = PAGES[component];
+  return pageInfo ? (
+    <OperationsList key={pageInfo.collection} {...pageInfo} />
+  ) : (
+    <p role="alert">Unknown operations page.</p>
+  );
+}
+function OperationsList({
+  collection,
+  title,
+  description,
+}: {
+  collection: Collection;
+  title: string;
+  description: string;
+}) {
+  const access = useOperationsAccess();
+  const client = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const [draft, setDraft] = useState<OperationsFilters>(() => ({
+    ...EMPTY_FILTERS,
+    text: searchParams.get('text') ?? '',
+  }));
+  const [filters, setFilters] = useState<OperationsFilters>(() => ({
+    ...EMPTY_FILTERS,
+    text: searchParams.get('text') ?? '',
+  }));
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<OperationsRecord | null>(null);
+  const [filterError, setFilterError] = useState('');
+  const query = useQuery({
+    queryKey: ['operations', access.identity, collection, filters, page],
+    enabled: access.permitted,
+    queryFn: ({ signal }) => getOperations(collection, filters, page, signal),
+    refetchInterval: selected ? false : 30_000,
+  });
+  const capture = useQuery({
+    queryKey: ['operations', access.identity, 'config'],
+    enabled: access.permitted && collection === 'archive',
+    queryFn: ({ signal }) => getConfig(signal),
+    staleTime: 30_000,
+  });
+  const ack = useMutation({
+    mutationFn: acknowledgeAlert,
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['operations', access.identity] }),
+  });
+  if (!access.permitted) return <AccessDenied />;
+  const mail = ['inbound', 'outbound', 'archive'].includes(collection);
+  const statusOptions =
+    collection === 'alerts'
+      ? ALERT_STATUSES
+      : collection === 'archive'
+        ? []
+        : collection === 'audit'
+          ? []
+          : HISTORY_STATUSES;
+  const rows = query.data?.items ?? [];
+  return (
+    <div className="space-y-5 py-4">
+      <WorkspaceHeader title={title} description={description}>
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          Refresh
+        </Button>
+        {collection === 'alerts' && (
+          <Button variant="outline" asChild>
+            <Link to="/Settings/CustomComponent/OperationsAlertRules">Rules</Link>
+          </Button>
+        )}
+        {collection === 'archive' && (
+          <Button variant="outline" asChild>
+            <Link to="/Settings/CustomComponent/OperationsRetention">Retention</Link>
+          </Button>
+        )}
+      </WorkspaceHeader>
+      {collection === 'archive' && capture.data && (
+        <p
+          role="status"
+          className={
+            capture.data.archiveEnabled
+              ? 'text-sm text-muted-foreground'
+              : 'rounded-xl bg-destructive-soft p-4 text-sm text-destructive'
+          }
+        >
+          {capture.data.archiveEnabled
+            ? 'New accepted messages are being archived. Existing copies keep their recorded expiry.'
+            : 'Capture is disabled. New messages are not being archived; existing copies remain available until their recorded expiry.'}
+        </p>
+      )}
+      {collection === 'archive' && <QueryState error={capture.error} retry={() => void capture.refetch()} />}
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (draft.after && draft.before && draft.after >= draft.before) {
+            setFilterError('Before date must be later than the from date.');
+            return;
+          }
+          setFilterError('');
+          setFilters({ ...draft });
+          setPage(0);
+        }}
+      >
+        <label className="space-y-1 text-xs text-muted-foreground">
+          Search
+          <Input
+            className="w-56 text-foreground"
+            value={draft.text}
+            onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+            placeholder={
+              collection === 'audit'
+                ? 'Action, actor or target'
+                : collection === 'archive'
+                  ? 'Address, subject or body'
+                  : 'Address, subject or details'
+            }
+          />
+        </label>
+        {mail &&
+          (['from', 'to'] as const).map((key) => (
+            <label className="space-y-1 text-xs text-muted-foreground" key={key}>
+              {key === 'from' ? 'Sender' : 'Recipient'}
+              <Input
+                className="w-48 text-foreground"
+                value={draft[key]}
+                onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+              />
+            </label>
+          ))}
+        {(['after', 'before'] as const).map((key) => (
+          <label className="space-y-1 text-xs text-muted-foreground" key={key}>
+            {key === 'after' ? 'From date' : 'Before date'}
+            <Input
+              className="text-foreground"
+              type="date"
+              value={draft[key]}
+              onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+            />
+          </label>
+        ))}
+        {!!statusOptions.length && (
+          <label className="space-y-1 text-xs text-muted-foreground">
+            Status
+            <select
+              className={`${SELECT} block text-foreground`}
+              value={draft.status}
+              onChange={(event) => setDraft({ ...draft, status: event.target.value })}
+            >
+              <option value="">All statuses</option>
+              {statusOptions.map((status) => (
+                <option key={status} value={status}>
+                  {STATUS_LABELS[status] ?? status}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {collection === 'archive' && (
+          <label className="space-y-1 text-xs text-muted-foreground">
+            Direction
+            <select
+              className={`${SELECT} block text-foreground`}
+              value={draft.direction}
+              onChange={(event) => setDraft({ ...draft, direction: event.target.value })}
+            >
+              <option value="">All directions</option>
+              <option value="inbound">Inbound</option>
+              <option value="outbound">Outbound</option>
+              <option value="system">System</option>
+            </select>
+          </label>
+        )}
+        <Button type="submit">Search</Button>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setDraft({ ...EMPTY_FILTERS });
+            setFilters({ ...EMPTY_FILTERS });
+            setPage(0);
+            setFilterError('');
+          }}
+        >
+          Clear
+        </Button>
+      </form>
+      {filterError && (
+        <p role="alert" className="text-sm text-destructive">
+          {filterError}
+        </p>
+      )}
+      <Coverage start={query.data?.coverageStart} />
+      <CollectionNotice truncated={query.data?.truncated} warnings={query.data?.collectionWarnings} />
+      <QueryState loading={query.isPending} error={query.error} retry={() => void query.refetch()} />
+      {ack.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMessage(ack.error)}
+        </p>
+      )}
+      {query.data && (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b text-xs text-muted-foreground">
+                  {[
+                    'Time',
+                    mail ? 'Message' : collection === 'audit' ? 'Action' : 'Alert',
+                    mail ? 'Result' : collection === 'audit' ? 'Actor / target' : 'Condition',
+                    'Details',
+                    '',
+                  ].map((label, index) => (
+                    <th className="px-3 py-3 font-medium first:pl-0" key={`${label}-${index}`}>
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((record) => (
+                  <tr key={record.id} className="border-b align-top transition-colors hover:bg-muted/40">
+                    <td className="whitespace-nowrap px-3 py-4 pl-0 text-xs text-muted-foreground">
+                      {time(record.createdAt)}
+                    </td>
+                    <td className="min-w-52 max-w-md px-3 py-4">
+                      {mail ? (
+                        <MailSummary record={record} />
+                      ) : collection === 'audit' ? (
+                        <>
+                          <div className="font-medium">{record.action}</div>
+                          <Status value={record.outcome} />
+                        </>
+                      ) : (
+                        <>
+                          <div className="font-medium">{record.name}</div>
+                          <Status value={record.status} />
+                        </>
+                      )}
+                    </td>
+                    <td className="max-w-xs break-words px-3 py-4">
+                      {mail ? (
+                        <>
+                          <Status value={record.status} />
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            {record.event ||
+                              (collection === 'archive' ? `${bytes(record.size)} · ${record.direction ?? ''}` : '')}
+                          </div>
+                        </>
+                      ) : collection === 'audit' ? (
+                        <>
+                          <div>Account {record.actor ?? '—'}</div>
+                          <div className="mt-1 break-all text-xs text-muted-foreground">{record.target || '—'}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div>{ALERT_KINDS[record.kind as keyof typeof ALERT_KINDS] ?? record.kind}</div>
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            {record.kind === 'lowDiskSpace' ? bytes(record.value) : count(record.value)} / threshold{' '}
+                            {record.kind === 'lowDiskSpace' ? bytes(record.threshold) : count(record.threshold)}
+                          </div>
+                        </>
+                      )}
+                    </td>
+                    <td className="max-w-sm break-words px-3 py-4 text-xs text-muted-foreground">
+                      <p className="line-clamp-3">{record.details || '—'}</p>
+                      {record.remoteIp && <p className="mt-1 font-mono">{record.remoteIp}</p>}
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex items-center justify-end gap-2">
+                        <Button size="sm" variant="ghost" onClick={() => setSelected(record)}>
+                          View
+                        </Button>
+                        {collection === 'alerts' && record.status === 'active' && access.canConfigure && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={ack.isPending}
+                            onClick={() => ack.mutate(record.id)}
+                          >
+                            Acknowledge
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!rows.length && (
+              <p className="py-12 text-center text-sm text-muted-foreground">
+                No {collection === 'archive' ? 'archived messages' : collection === 'alerts' ? 'alerts' : 'events'}{' '}
+                match these filters.
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <span className="text-muted-foreground">
+              {count(query.data.total)}{' '}
+              {collection === 'archive' ? 'messages' : collection === 'alerts' ? 'alerts' : 'events'}
+            </span>
+            <div className="flex items-center gap-3">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!page || query.isFetching}
+                onClick={() => setPage(page - 1)}
+              >
+                Previous
+              </Button>
+              <span>Page {page + 1}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={(page + 1) * query.data.limit >= query.data.total || query.isFetching}
+                onClick={() => setPage(page + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+      <Dialog
+        open={!!selected}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null);
+        }}
+      >
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>
+              {collection === 'archive'
+                ? 'Archived message'
+                : collection === 'audit'
+                  ? 'Audit event'
+                  : collection === 'alerts'
+                    ? 'Alert details'
+                    : 'Delivery event'}
+            </DialogTitle>
+            <DialogDescription>{selected?.id ?? ''}</DialogDescription>
+          </DialogHeader>
+          {selected && (
+            <RecordDetails
+              key={selected.id}
+              record={selected}
+              collection={collection}
+              onRelated={(id) => {
+                const related = { ...EMPTY_FILTERS, text: id };
+                setDraft(related);
+                setFilters(related);
+                setPage(0);
+                setSelected(null);
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

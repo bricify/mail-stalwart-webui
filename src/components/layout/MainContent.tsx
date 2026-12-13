@@ -49,6 +49,13 @@ export function MainContent({ viewName, id, section = '' }: MainContentProps) {
     case 'loading':
       content = <LoadingFallback />;
       break;
+    case 'forbidden':
+      content = (
+        <p role="alert" className="py-6 text-sm text-destructive">
+          You do not have permission to view this page.
+        </p>
+      );
+      break;
     case 'unknownComponent':
       content = (
         <div className="mt-3 rounded-2xl bg-muted p-10 text-center text-muted-foreground">
