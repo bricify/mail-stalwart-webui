@@ -4,11 +4,6 @@
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-// SPDX-SnippetBegin
-// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
-// SPDX-License-Identifier: LicenseRef-SEL
-import type { Dashboard } from '@/features/dashboard/types/schema';
-// SPDX-SnippetEnd
 
 export interface Schema {
   objects: Record<string, ObjectType>;
@@ -17,11 +12,6 @@ export interface Schema {
   forms: Record<string, Form>;
   lists: Record<string, List>;
   enums: Record<string, EnumVariant[]>;
-  // SPDX-SnippetBegin
-  // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
-  // SPDX-License-Identifier: LicenseRef-SEL
-  dashboards: Dashboard[];
-  // SPDX-SnippetEnd
   layouts: Layout[];
 }
 
@@ -392,19 +382,3 @@ export interface LayoutSubItemLink {
   name: string;
   viewName: string;
 }
-
-// SPDX-SnippetBegin
-// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
-// SPDX-License-Identifier: LicenseRef-SEL
-export type {
-  Dashboard,
-  Card,
-  Chart,
-  Series,
-  Aggregate,
-  MetricScope,
-  ChartKind,
-  CardSource,
-  MetricFormat,
-} from '@/features/dashboard/types/schema';
-// SPDX-SnippetEnd

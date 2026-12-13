@@ -63,14 +63,6 @@ export default function AdminPanel() {
     if (!section) return t('dashboard.title', 'Dashboard');
     if (!viewName) return section;
     let label: string | undefined;
-    // SPDX-SnippetBegin
-    // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
-    // SPDX-License-Identifier: LicenseRef-SEL
-    if (viewName.startsWith('Dashboard/')) {
-      const dashboardId = viewName.slice('Dashboard/'.length);
-      label = schema?.dashboards?.find((dashboard) => dashboard.id === dashboardId)?.label;
-    }
-    // SPDX-SnippetEnd
     if (label === undefined) {
       for (const entry of searchIndex) {
         if (entry.type !== 'link' || entry.viewName !== viewName) continue;
@@ -84,7 +76,7 @@ export default function AdminPanel() {
     const name = label ?? friendlyName(viewName);
     const title = id === 'new' ? t('form.createTitle', 'Create {{name}}', { name }) : name;
     return `${title} · ${section}`;
-  }, [section, viewName, id, searchIndex, schema, t]);
+  }, [section, viewName, id, searchIndex, t]);
 
   useDocumentTitle(pageTitle);
 

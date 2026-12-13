@@ -164,6 +164,17 @@ export function TopBar() {
               </>
             )}
 
+            <DropdownMenuItem asChild>
+              <a href={__WEBUI_SOURCE_URL__} target="_blank" rel="noopener noreferrer">
+                WebUI source · AGPL-3.0
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href={__SERVER_SOURCE_URL__} target="_blank" rel="noopener noreferrer">
+                Server source · AGPL-3.0
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() => {
                 const endSessionEndpoint = useAuthStore.getState().endSessionEndpoint;
