@@ -26,7 +26,8 @@ export default defineConfig({
           const sourcePath = id.split('?')[0];
           const source = readFileSync(sourcePath, 'utf8');
           if (/\.sel\.[cm]?[jt]sx?$/.test(sourcePath) ||
-              /^\s*(?:\*|\/\/|#)\s*SPDX-License-Identifier:\s*LicenseRef-SEL\s*$/m.test(source)) {
+              [...source.matchAll(/^\s*(?:(?:\*|\/\/|\/\*+|#)\s*)?SPDX-License-Identifier:\s*(.*LicenseRef-SEL.*)$/gm)]
+                .some((match) => match[1].replace(/\*\/$/, '').trim() !== 'AGPL-3.0-only OR LicenseRef-SEL')) {
             this.error(`Proprietary module reached bundle: ${sourcePath}`);
           }
         }
