@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
@@ -30,6 +30,37 @@ export default defineConfig({
             this.error(`Proprietary module reached bundle: ${sourcePath}`);
           }
         }
+        const notices = new Map<string, string>();
+        const missingNotices: string[] = [];
+        for (const id of this.getModuleIds()) {
+          if (!id.includes(`${path.sep}node_modules${path.sep}`)) continue;
+          let directory = path.dirname(id.split('?')[0]);
+          while (directory !== path.dirname(directory)) {
+            const manifest = path.join(directory, 'package.json');
+            if (existsSync(manifest)) {
+              const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+              if (pkg.name && pkg.version) {
+                if (!notices.has(directory)) {
+                  const license = typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license);
+                  if (license?.includes('LicenseRef-SEL')) this.error(`Proprietary dependency: ${pkg.name}`);
+                  const files = readdirSync(directory, { withFileTypes: true })
+                    .filter((file) => file.isFile() && /^(licen[sc]e|notice|copying|ofl)([.-]|$)/i.test(file.name));
+                  const supplemental = path.resolve(import.meta.dirname, 'LICENSES/third-party', `${pkg.name.replace('/', '__')}@${pkg.version}.txt`);
+                  if (!files.length && !existsSync(supplemental)) missingNotices.push(`${pkg.name}@${pkg.version}`);
+                  notices.set(directory, `${pkg.name}@${pkg.version} (${license})\n` +
+                    files.map((file) => readFileSync(path.join(directory, file.name), 'utf8')).join('\n') +
+                    (existsSync(supplemental) ? readFileSync(supplemental, 'utf8') : ''));
+                }
+                break;
+              }
+            }
+            directory = path.dirname(directory);
+          }
+        }
+        if (missingNotices.length) this.error(`Missing bundled dependency license notices: ${missingNotices.join(', ')}`);
+        this.emitFile({ type: 'asset', fileName: 'THIRD_PARTY_LICENSES.txt', source: [...notices.values()].sort().join('\n\n-----\n\n') });
+        this.emitFile({ type: 'asset', fileName: 'LICENSE.txt', source: readFileSync(path.resolve(import.meta.dirname, 'LICENSES/AGPL-3.0-only.txt'), 'utf8') });
+        this.emitFile({ type: 'asset', fileName: 'SOURCE.txt', source: `Bricify community WebUI, derived from Stalwart WebUI.\nOriginal copyright notices are retained in the corresponding source.\nWebUI source: https://github.com/bricify/mail-stalwart-webui/tree/${webuiRevision}\nServer source: https://github.com/bricify/mail-stalwart/tree/${serverRevision}\n` });
       },
     },
     react(),
