@@ -6,6 +6,7 @@
 
 import { create } from 'zustand';
 import { layoutViewFor } from '@/lib/layout';
+import { resolveSchema, resolveObject } from '@/lib/schemaResolver';
 import type { Schema, LayoutSubItem } from '@/types/schema';
 
 export interface SearchIndexEntry {
@@ -17,6 +18,7 @@ export interface SearchIndexEntry {
   icon?: string;
   objectType?: 'object' | 'singleton' | 'view';
   keywords?: string[];
+  enterprise?: boolean;
 }
 
 interface SchemaState {
@@ -131,6 +133,11 @@ function buildSearchIndex(
     const section = viewToSection[viewName] ?? '';
     const display = displayNameFor(viewName);
 
+    const resolvedSchema = resolveSchema(schema, resolveObject(schema, formKey)?.objectName ?? formKey);
+    const variants =
+      resolvedSchema?.type === 'multiple'
+        ? resolvedSchema.variants.flatMap((variant) => (variant.fields ? [variant.fields] : []))
+        : [resolvedSchema?.fields ?? schema.fields[formKey]].filter((fields) => !!fields);
     for (const formSection of form.sections) {
       if (formSection.title) {
         entries.push({
@@ -148,6 +155,16 @@ function buildSearchIndex(
           keywords.push(field.name);
         }
         entries.push({
+          enterprise:
+            variants.length > 0 &&
+            variants.every((fields) => {
+              const definition = fields.properties[field.name];
+              return (
+                !definition ||
+                definition.enterprise ||
+                (definition.type.type === 'objectId' && resolveObject(schema, definition.type.objectName)?.enterprise)
+              );
+            }),
           text: field.label,
           type: 'field',
           viewName,

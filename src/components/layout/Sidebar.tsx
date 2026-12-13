@@ -11,7 +11,6 @@ import { ChevronRight, Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { DynamicIcon } from '@/components/common/DynamicIcon';
-import { EnterpriseUpsell } from '@/components/common/EnterpriseUpsell';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useUIStore } from '@/stores/uiStore';
@@ -167,7 +166,6 @@ export function Sidebar() {
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const { layouts, isVisible, isLocked } = useLayoutNavigation();
-  const [upsellOpen, setUpsellOpen] = useState(false);
   const lockedHintId = useId();
 
   useEffect(() => {
@@ -185,7 +183,7 @@ export function Sidebar() {
     activeViewName: activeViewName(nodes, pathname, layout.name),
     isVisible,
     isLocked,
-    openUpsell: () => setUpsellOpen(true),
+    openUpsell: () => {},
     lockedHintId,
   };
 
@@ -201,9 +199,6 @@ export function Sidebar() {
         aria-label={t('sidebar.label', 'Sidebar')}
         className="fixed bottom-3 left-3 top-16 z-30 flex w-60 flex-col tile overflow-hidden"
       >
-        <span id={lockedHintId} className="sr-only">
-          {t('enterprise.featureHint', 'Enterprise feature')}
-        </span>
         <div className="flex-1 overflow-y-auto py-2.5 [scrollbar-width:thin]">
           <nav aria-label={layout.name} className="flex flex-col gap-0.5 px-2.5">
             <SidebarNavContext value={nav}>
@@ -213,8 +208,6 @@ export function Sidebar() {
         </div>
 
         {layouts.length > 1 && <SectionSwitcher layouts={layouts} activeSection={activeSection} />}
-
-        <EnterpriseUpsell open={upsellOpen} onClose={() => setUpsellOpen(false)} />
       </aside>
     </>
   );

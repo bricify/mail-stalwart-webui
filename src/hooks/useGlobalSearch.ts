@@ -8,9 +8,11 @@ import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { List, Plus, Settings } from 'lucide-react';
 import { useSchemaStore, type SearchIndexEntry } from '@/stores/schemaStore';
-import { usePermissionCheckers } from '@/hooks/usePermissions';
+import { useIsCommunity, usePermissionCheckers } from '@/hooks/usePermissions';
 import { isCreateOnly } from '@/lib/permissions';
 import { resolveObject } from '@/lib/schemaResolver';
+import { isLinkEnterprise } from '@/lib/layout';
+import { matchRoutePage } from '@/extensions/pages';
 import type { Schema } from '@/types/schema';
 
 const MAX_RESULTS = 15;
@@ -65,7 +67,8 @@ export function useGlobalSearch(onAfterSelect?: () => void) {
 
   const schema = useSchemaStore((s) => s.schema);
   const searchIndex = useSchemaStore((s) => s.searchIndex);
-  const { hasObjectPermission } = usePermissionCheckers();
+  const { hasObjectPermission, hasPermission } = usePermissionCheckers();
+  const isCommunity = useIsCommunity();
 
   const results = useMemo(() => {
     if (!deferredQuery.trim() || !schema) return [];
@@ -81,6 +84,9 @@ export function useGlobalSearch(onAfterSelect?: () => void) {
       for (const token of tokens) {
         if (!haystack.includes(token)) return false;
       }
+      if (isCommunity && (entry.enterprise || isLinkEnterprise(schema, entry.viewName))) return false;
+      const custom = matchRoutePage(entry.viewName);
+      if (custom) return !custom.gate || hasPermission(custom.gate.permission);
       const resolved = resolveObject(schema, entry.viewName);
       if (!resolved) return false;
       return hasObjectPermission(
@@ -91,7 +97,7 @@ export function useGlobalSearch(onAfterSelect?: () => void) {
 
     filtered.sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type]);
     return filtered.slice(0, MAX_RESULTS);
-  }, [deferredQuery, searchIndex, schema, hasObjectPermission]);
+  }, [deferredQuery, searchIndex, schema, hasObjectPermission, hasPermission, isCommunity]);
 
   const groups = useMemo(() => {
     const map = new Map<SearchIndexEntry['type'], SearchIndexEntry[]>();

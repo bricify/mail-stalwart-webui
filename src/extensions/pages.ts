@@ -21,6 +21,14 @@ const ALL_MODES: readonly PageMode[] = ['list', 'create', 'edit', 'detail', 'sin
 
 export const PAGES: readonly PageOverride[] = [
   {
+    match: { customComponent: 'AllMail' },
+    component: lazyPage(
+      () => import('@/features/mailBrowser/MailBrowserPage'),
+      (m) => m.MailBrowserPage,
+    ),
+    gate: { permission: 'impersonate', backingObject: 'x:Account' },
+  },
+  {
     match: { customComponent: 'LiveDelivery' },
     component: lazyPage(
       () => import('@/features/troubleshoot/DeliveryTracePage'),
