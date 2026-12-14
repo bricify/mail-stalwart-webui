@@ -9,6 +9,7 @@ import { usePermissionCheckers } from '@/hooks/usePermissions';
 import { useAuthStore } from '@/stores/authStore';
 import { errorMessage } from '@/lib/jmapErrors';
 import { apiFetch } from '@/services/api';
+import { indexedMailLinks } from './links';
 import {
   mailAccounts,
   mailDateInstant,
@@ -121,6 +122,7 @@ export function MailBrowserPage() {
   if (!permitted)
     return <p role="alert">You need account listing, impersonation and email read permissions to view server mail.</p>;
   const detail = content.data;
+  const indexedLinks = indexedMailLinks(detail?.messageId?.[0]);
   const bodyParts = detail?.textBody?.length ? detail.textBody : (detail?.htmlBody ?? []);
   const authHeaders =
     detail?.headers?.filter((header) => /^(authentication-results|received-spf|dkim-signature)$/i.test(header.name)) ??
@@ -364,14 +366,30 @@ export function MailBrowserPage() {
                   Download EML
                 </Button>
               )}
+              {indexedLinks && (
+                <>
+                  <Button size="sm" variant="outline" asChild>
+                    <Link to={indexedLinks.archive}>Find archive by Message-ID</Link>
+                  </Button>
+                  <Button size="sm" variant="outline" asChild>
+                    <Link to={indexedLinks.history}>Find delivery history by Message-ID</Link>
+                  </Button>
+                </>
+              )}
               {detail?.subject && (
                 <Button size="sm" variant="outline" asChild>
                   <Link to={`/Management/CustomComponent/MailArchive?text=${encodeURIComponent(detail.subject)}`}>
-                    Search archive
+                    Search archive by subject
                   </Link>
                 </Button>
               )}
             </div>
+            {indexedLinks && (
+              <p className="text-xs text-muted-foreground">
+                Exact links use retained Message-ID indexes. Older unindexed records may return no matches; subject
+                search remains available.
+              </p>
+            )}
             {content.isPending && <p role="status">Loading message…</p>}
             {content.error && (
               <p role="alert" className="text-destructive">

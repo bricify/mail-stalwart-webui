@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useOperationsAccess } from './access';
+import { AlertInsight } from './AlertInsight';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { HighlightedText } from './HighlightedText';
+import { archiveNeighbour } from './archiveNavigation';
+import {
+  archiveAttachmentDownload,
+  archiveAttachmentFilename,
+  auditActionLabel,
+  auditTargetLink,
+} from './archiveTools';
 import { HistoryWorkspace } from './HistoryWorkspace';
 import { operationPage, readOperationsFilters, updateOperationsQuery } from './historyQuery';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -64,24 +73,28 @@ const PAGES: Record<string, { collection: Collection; title: string; description
   },
 };
 const SELECT = 'h-10 rounded-md border bg-background px-3 text-sm';
-function MailSummary({ record }: { record: OperationsRecord }) {
+function MailSummary({ record, query = '' }: { record: OperationsRecord; query?: string }) {
   return (
     <>
-      <div className="font-medium">{record.subject || record.event || '(No subject)'}</div>
+      <div className="font-medium">
+        <HighlightedText text={record.subject || record.event || '(No subject)'} query={query} />
+      </div>
       <div className="mt-1 break-all text-xs text-muted-foreground">
         {record.from || '—'} → {record.to?.join(', ') || '—'}
       </div>
     </>
   );
 }
-function RecordDetails({
+export function RecordDetails({
   record,
   collection,
   onRelated,
+  highlightQuery = '',
 }: {
   record: OperationsRecord;
   collection: Collection;
   onRelated: (id: string) => void;
+  highlightQuery?: string;
 }) {
   const access = useOperationsAccess();
   const archive = useQuery({
@@ -92,6 +105,21 @@ function RecordDetails({
   });
   const [exporting, setExporting] = useState(false);
   const [downloadError, setDownloadError] = useState('');
+  const [exportingPart, setExportingPart] = useState<string | null>(null);
+  const targetLink = collection === 'audit' ? auditTargetLink(record) : null;
+  async function downloadAttachment(partId: string, name: string) {
+    setExporting(true);
+    setExportingPart(partId);
+    setDownloadError('');
+    try {
+      downloadBlob(await archiveAttachmentDownload(record.id, partId), archiveAttachmentFilename(name));
+    } catch (error) {
+      setDownloadError(errorMessage(error));
+    } finally {
+      setExporting(false);
+      setExportingPart(null);
+    }
+  }
   async function download() {
     setExporting(true);
     setDownloadError('');
@@ -110,7 +138,8 @@ function RecordDetails({
             'Actor',
             record.actorName || record.actorEmail || (record.actor === undefined ? '—' : `Account ${record.actor}`),
           ],
-          ['Action', record.action],
+          ['Action', auditActionLabel(record.action)],
+          ['Raw action', record.action],
           ['Target', record.target],
           ['Outcome', record.outcome],
           ['Client IP', record.remoteIp],
@@ -118,7 +147,7 @@ function RecordDetails({
       : collection === 'alerts'
         ? [
             ['Condition', record.kind && (ALERT_KINDS[record.kind as keyof typeof ALERT_KINDS] ?? record.kind)],
-            ['Observed value', record.kind === 'lowDiskSpace' ? bytes(record.value) : count(record.value)],
+            ['Latest observed value', record.kind === 'lowDiskSpace' ? bytes(record.value) : count(record.value)],
             ['Threshold', record.kind === 'lowDiskSpace' ? bytes(record.threshold) : count(record.threshold)],
             ['Rule', record.ruleId],
             ['Last checked', time(record.lastEvaluatedAt)],
@@ -160,6 +189,11 @@ function RecordDetails({
           </div>
         ))}
       </dl>
+      {targetLink && (
+        <Button variant="outline" size="sm" asChild>
+          <Link to={targetLink.href}>{targetLink.label}</Link>
+        </Button>
+      )}
       {(record.queueId || record.spanId) && ['inbound', 'outbound'].includes(collection) && (
         <Button variant="outline" size="sm" onClick={() => onRelated(record.queueId || record.spanId!)}>
           Show related events
@@ -174,21 +208,7 @@ function RecordDetails({
           </Link>
         </Button>
       )}
-      {collection === 'alerts' && (
-        <Button variant="outline" size="sm" asChild>
-          <Link
-            to={
-              record.kind === 'queueBacklog'
-                ? '/Management/x:QueuedMessage'
-                : record.kind === 'lowDiskSpace'
-                  ? '/Management/CustomComponent/OperationsDashboard'
-                  : `/Management/CustomComponent/OperationsEvents${record.kind === 'deliveryFailures' ? '?category=deliveryFailure' : ''}`
-            }
-          >
-            Inspect related activity
-          </Link>
-        </Button>
-      )}
+      {collection === 'alerts' && <AlertInsight record={record} />}
       {record.details && (
         <section>
           <h3 className="mb-2 text-sm font-medium">Details</h3>
@@ -202,19 +222,29 @@ function RecordDetails({
           <QueryState loading={archive.isPending} error={archive.error} retry={() => void archive.refetch()} />
           {archive.data && (
             <section className="space-y-3 border-t pt-4">
-              <h3 className="font-medium">{archive.data.subject || record.subject || '(No subject)'}</h3>
+              <h3 className="font-medium">
+                <HighlightedText
+                  text={archive.data.subject || record.subject || '(No subject)'}
+                  query={highlightQuery}
+                />
+              </h3>
               <p className="break-all text-xs text-muted-foreground">
                 {archive.data.from} → {archive.data.to}
               </p>
               {!!archive.data.cc?.length && (
-                <p className="break-all text-xs text-muted-foreground">Cc: {archive.data.cc}</p>
+                <p className="break-all text-xs text-muted-foreground">
+                  Cc: {Array.isArray(archive.data.cc) ? archive.data.cc.join(', ') : archive.data.cc}
+                </p>
               )}
               {archive.data.messageId && (
                 <p className="break-all font-mono text-xs">Message-ID: {archive.data.messageId}</p>
               )}
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-sans text-sm">
-                {archive.data.text ||
-                  'No plain-text preview available. Download the original message to inspect its contents.'}
+                {archive.data.text ? (
+                  <HighlightedText text={archive.data.text} query={highlightQuery} />
+                ) : (
+                  'No plain-text preview available. Download the original message to inspect its contents.'
+                )}
               </pre>
               {archive.data.parseError && (
                 <p role="status" className="text-sm text-muted-foreground">
@@ -232,7 +262,25 @@ function RecordDetails({
                   {archive.data.attachments.map((attachment, index) => (
                     <div key={`${attachment.name}-${index}`} className="flex justify-between gap-3 text-sm">
                       <span className="break-all">{attachment.name || 'Unnamed attachment'}</span>
-                      <span className="shrink-0 text-muted-foreground">{bytes(attachment.size)}</span>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className="text-muted-foreground">{bytes(attachment.size)}</span>
+                        {attachment.partId && attachment.downloadable !== false ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={exporting}
+                            onClick={() => void downloadAttachment(attachment.partId!, attachment.name)}
+                          >
+                            {exportingPart === attachment.partId ? 'Downloading…' : 'Download attachment'}
+                          </Button>
+                        ) : (
+                          <span className="max-w-40 text-xs text-muted-foreground">
+                            {attachment.downloadable === false
+                              ? 'Exceeds single-attachment download limit; use original EML'
+                              : 'Available in original EML'}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -304,19 +352,41 @@ function OperationsList({
   const access = useOperationsAccess();
   const client = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigationEpoch = useRef(0);
+  const navigationSearch = useRef(searchParams.toString());
+  useEffect(() => {
+    navigationSearch.current = searchParams.toString();
+    return () => {
+      navigationEpoch.current++;
+    };
+  }, [searchParams]);
+  const [pendingNavigation, setPendingNavigation] = useState<{ epoch: number; source: string } | null>(null);
+  const navigationPending = pendingNavigation?.source === searchParams.toString();
+  const [navigationError, setNavigationError] = useState('');
+  function cancelNavigation() {
+    navigationEpoch.current += 1;
+    setPendingNavigation(null);
+    setNavigationError('');
+  }
   const serialized = JSON.stringify(readOperationsFilters(searchParams));
   const filters = useMemo(() => JSON.parse(serialized) as OperationsFilters, [serialized]);
   const [draftState, setDraftState] = useState({ key: serialized, value: filters });
   const draft = draftState.key === serialized ? draftState.value : filters;
   const setDraft = (value: OperationsFilters) => setDraftState({ key: serialized, value });
-  const setFilters = (value: OperationsFilters) =>
+  const setFilters = (value: OperationsFilters) => {
+    cancelNavigation();
     setSearchParams(updateOperationsQuery(searchParams, { ...value, page: null, selected: null }));
+  };
   const page = operationPage(searchParams);
-  const setPage = (value: number) =>
+  const setPage = (value: number) => {
+    cancelNavigation();
     setSearchParams(updateOperationsQuery(searchParams, { page: value ? String(value + 1) : null, selected: null }));
+  };
   const selectedId = searchParams.get('selected');
-  const setSelected = (record: OperationsRecord | null) =>
+  const setSelected = (record: OperationsRecord | null) => {
+    cancelNavigation();
     setSearchParams(updateOperationsQuery(searchParams, { selected: record?.id ?? null }));
+  };
   const [filterError, setFilterError] = useState('');
   const query = useQuery({
     queryKey: ['operations', access.identity, collection, filters, page],
@@ -351,6 +421,45 @@ function OperationsList({
     queryFn: ({ signal }) => getArchive(selectedId!, signal),
   });
   const selected = rows.find((record) => record.id === selectedId) ?? selectedArchive.data?.record ?? null;
+  const previousArchive = archiveNeighbour(rows, selectedId, page, query.data?.total ?? 0, query.data?.limit ?? 50, -1);
+  const nextArchive = archiveNeighbour(rows, selectedId, page, query.data?.total ?? 0, query.data?.limit ?? 50, 1);
+  async function navigateArchive(delta: -1 | 1) {
+    const neighbour = delta === -1 ? previousArchive : nextArchive;
+    if (!neighbour || navigationPending) return;
+    if (neighbour.kind === 'record') {
+      setSelected(neighbour.record);
+      return;
+    }
+    const epoch = ++navigationEpoch.current;
+    const sourceSearch = searchParams.toString();
+    setPendingNavigation({ epoch, source: sourceSearch });
+    setNavigationError('');
+    try {
+      const result = await client.fetchQuery({
+        queryKey: ['operations', access.identity, collection, filters, neighbour.page],
+        queryFn: ({ signal }) => getOperations(collection, filters, neighbour.page, signal),
+      });
+      if (epoch !== navigationEpoch.current || navigationSearch.current !== sourceSearch) return;
+      const record = neighbour.edge === 'first' ? result.items[0] : result.items.at(-1);
+      if (!record) {
+        setNavigationError(
+          'No neighbouring messages remain in these results. Close the message and refresh the archive.',
+        );
+        return;
+      }
+      setSearchParams(
+        updateOperationsQuery(searchParams, {
+          page: neighbour.page ? String(neighbour.page + 1) : null,
+          selected: record.id,
+        }),
+      );
+    } catch (failure) {
+      if (epoch === navigationEpoch.current && navigationSearch.current === sourceSearch)
+        setNavigationError(errorMessage(failure));
+    } finally {
+      setPendingNavigation((current) => (current?.epoch === epoch ? null : current));
+    }
+  }
   if (!access.permitted) return <AccessDenied />;
   return (
     <div className="space-y-5 py-4">
@@ -524,10 +633,13 @@ function OperationsList({
                     </td>
                     <td className="min-w-52 max-w-md px-3 py-4">
                       {mail ? (
-                        <MailSummary record={record} />
+                        <MailSummary record={record} query={collection === 'archive' ? filters.text : ''} />
                       ) : collection === 'audit' ? (
                         <>
-                          <div className="font-medium">{record.action}</div>
+                          <div className="font-medium">{auditActionLabel(record.action)}</div>
+                          <div className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                            {record.action || '—'}
+                          </div>
                           <Status value={record.outcome} />
                         </>
                       ) : (
@@ -549,7 +661,15 @@ function OperationsList({
                       ) : collection === 'audit' ? (
                         <>
                           <div>{record.actorName || record.actorEmail || `Account ${record.actor ?? '—'}`}</div>
-                          <div className="mt-1 break-all text-xs text-muted-foreground">{record.target || '—'}</div>
+                          <div className="mt-1 break-all text-xs text-muted-foreground">
+                            {auditTargetLink(record) ? (
+                              <Link to={auditTargetLink(record)!.href} className="text-brand-text hover:underline">
+                                {record.target}
+                              </Link>
+                            ) : (
+                              record.target || '—'
+                            )}
+                          </div>
                         </>
                       ) : (
                         <>
@@ -647,26 +767,40 @@ function OperationsList({
             />
           )}
           {selected && collection === 'archive' && (
-            <div className="flex justify-between gap-3">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={rows.findIndex((row) => row.id === selected.id) <= 0}
-                onClick={() => setSelected(rows[rows.findIndex((row) => row.id === selected.id) - 1])}
-              >
-                Previous message
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  rows.findIndex((row) => row.id === selected.id) < 0 ||
-                  rows.findIndex((row) => row.id === selected.id) >= rows.length - 1
-                }
-                onClick={() => setSelected(rows[rows.findIndex((row) => row.id === selected.id) + 1])}
-              >
-                Next message
-              </Button>
+            <div className="space-y-2">
+              <div className="flex justify-between gap-3">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!previousArchive || navigationPending}
+                  onClick={() => void navigateArchive(-1)}
+                >
+                  Previous message
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!nextArchive || navigationPending}
+                  onClick={() => void navigateArchive(1)}
+                >
+                  Next message
+                </Button>
+              </div>
+              {navigationPending && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Loading neighbouring results…
+                </p>
+              )}
+              {navigationError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {navigationError}
+                </p>
+              )}
+              {rows.every((row) => row.id !== selected.id) && (
+                <p className="text-xs text-muted-foreground">
+                  This linked message is outside the current filtered result page. Close it to choose another result.
+                </p>
+              )}
             </div>
           )}
           {selected && (
@@ -674,6 +808,7 @@ function OperationsList({
               key={selected.id}
               record={selected}
               collection={collection}
+              highlightQuery={filters.text}
               onRelated={(id) => {
                 const related = { ...EMPTY_FILTERS, text: id };
                 setDraft(related);

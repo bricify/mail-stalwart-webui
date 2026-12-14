@@ -16,6 +16,10 @@ const fixture: Dashboard = {
   failedMessages: 1,
   failureEvents: 2,
   securityRejectedEvents: 7,
+  inboundRejectedEvents: 2,
+  securityFailureEvents: 3,
+  storageFailureEvents: 1,
+  otherRejectedEvents: 1,
   pending: 3,
   archived: 100,
   alerts: 0,
@@ -58,7 +62,7 @@ describe('dashboard operating contract', () => {
     const output = render(fixture);
     expect(output).toContain('Mail with failed attempts: 1. View history');
     expect(output).toContain('2 delivery failure events');
-    expect(output).toContain('7 other rejected events. View events');
+    expect(output).toContain('7 non-delivery failure events. View events');
     expect(output).toContain('Unresolved alerts: 2');
     expect(output).toContain('A later retry may succeed'.toLowerCase());
     expect(output).not.toContain('success rate:');
@@ -106,5 +110,15 @@ describe('dashboard operating contract', () => {
       expect(summary).toContain('bg-warning');
       expect(summary).not.toContain('bg-success');
     }
+  });
+  it('separates inbound, security and storage failures and retains the pending acknowledgement count', () => {
+    const output = render(fixture);
+    for (const category of ['inboundRejection', 'securityFailure', 'storageFailure', 'otherFailure'])
+      expect(output).toContain(`category=${category}`);
+    expect(output).toContain('Inbound rejections');
+    expect(output).toContain('Security / authentication');
+    expect(output).toContain('Storage errors');
+    expect(output).toContain('0 awaiting acknowledgement');
+    expect(output).toContain('Unresolved alerts: 2');
   });
 });

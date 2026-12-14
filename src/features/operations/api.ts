@@ -50,6 +50,8 @@ export interface OperationsFilters {
   status: string;
   direction: string;
   queueId?: string;
+  messageId?: string;
+  spanId?: string;
   category?: string;
 }
 export const EMPTY_FILTERS: OperationsFilters = {
@@ -74,10 +76,17 @@ export interface MessageRecipient {
   address: string;
   status: string;
   lastEventAt: number;
+  role?: 'to' | 'cc' | 'envelope' | 'unknown';
+  route?: 'local' | 'remote' | 'unknown';
+  routeHost?: string | null;
+  routeSource?: string;
 }
 export interface MessageSummary {
   id: string;
   queueId: string;
+  spanId?: string | null;
+  messageId?: string | null;
+  metadataCaptured?: boolean;
   createdAt: number;
   lastEventAt: number;
   from: string;
@@ -117,6 +126,10 @@ export interface Dashboard {
   failedMessages?: number;
   failureEvents?: number;
   securityRejectedEvents?: number;
+  inboundRejectedEvents?: number;
+  securityFailureEvents?: number;
+  storageFailureEvents?: number;
+  otherRejectedEvents?: number;
   unresolvedAlerts?: number;
   oldestPendingAge?: number | null;
   window?: DashboardWindow;
@@ -140,14 +153,14 @@ export interface ArchiveDetail {
   from: string;
   to: string;
   text: string;
-  cc?: string;
-  date?: string;
-  messageId?: string;
+  cc?: string | string[];
+  date?: string | null;
+  messageId?: string | null;
   headers?: { name: string; value: string }[];
   authenticationResults?: string[];
   textTruncated?: boolean;
   parseError?: boolean;
-  attachments: { name: string; contentType: string; size: number }[];
+  attachments: { name: string; contentType: string; size: number; partId?: string; downloadable?: boolean }[];
 }
 export type AlertKind = 'deliveryFailures' | 'queueBacklog' | 'storageErrors' | 'securityFailures' | 'lowDiskSpace';
 export interface AlertRule {

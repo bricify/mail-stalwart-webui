@@ -8,6 +8,7 @@ import { useOperationsAccess } from './access';
 import { getDomainHealth, type DomainHealthCheck } from './api';
 import { time } from './model';
 import { AccessDenied, QueryState, WorkspaceHeader } from './shared';
+import { RuntimeHealth } from './RuntimeHealth';
 
 const LABELS = { pass: 'Matches', fail: 'Needs attention', warning: 'Review policy', unknown: 'Not verified' };
 function CheckResult({ check }: { check: DomainHealthCheck }) {
@@ -113,6 +114,7 @@ export function DomainHealthPage() {
               ))}
             </section>
           ))}
+          <RuntimeHealth report={query.data} />
         </>
       )}
       <section className="space-y-4 border-t pt-6" aria-labelledby="connections-title">

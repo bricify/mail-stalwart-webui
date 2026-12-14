@@ -22,6 +22,54 @@ import { operationPage, readOperationsFilters, updateOperationsQuery } from './h
 
 const SELECT = 'h-10 rounded-md border bg-background px-3 text-sm text-foreground';
 const SUMMARY_STATUSES = ['accepted', 'transportAccepted', 'deferred', 'failed', 'rejected', 'partial', 'unknown'];
+const EVENT_CATEGORIES: Record<string, string> = {
+  deliveryFailure: 'Delivery failure events',
+  nonDeliveryFailure: 'Other failed or rejected events',
+  inboundRejection: 'Inbound message rejections',
+  securityFailure: 'Security and authentication failures',
+  storageFailure: 'Storage failures',
+  otherFailure: 'Other operational failures',
+};
+function RecipientRoute({ recipient }: { recipient: MessageSummary['recipients'][number] }) {
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {recipient.role === 'to'
+        ? 'To'
+        : recipient.role === 'cc'
+          ? 'Cc'
+          : recipient.role === 'envelope'
+            ? 'Envelope recipient'
+            : 'Header role not retained'}
+      {' · '}
+      {recipient.route === 'local'
+        ? 'Local transport'
+        : recipient.route === 'remote'
+          ? 'Remote transport'
+          : 'Route not retained'}
+      {recipient.routeHost && <span className="block break-all font-mono">{recipient.routeHost}</span>}
+    </span>
+  );
+}
+function eventExplanation(record: OperationsRecord) {
+  const explanations: Record<string, string> = {
+    'security.ip-blocked': 'Connection blocked by the server IP policy.',
+    'auth.failed': 'Authentication failed; this does not mean a business email failed delivery.',
+    'smtp.relay-not-allowed': 'The SMTP client was not allowed to relay to that recipient.',
+    'delivery.dsn-perm-fail': 'A permanent recipient failure was reported.',
+    'delivery.dsn-temp-fail': 'The recipient was deferred and may be retried.',
+    'delivery.dsn-success': 'Recipient transport acceptance was recorded.',
+    'delivery.delivered': 'The transport accepted this recipient; a remote inbox receipt is separate evidence.',
+    'queue.rescheduled': 'Internal queue bookkeeping; this does not change the recipient delivery result.',
+  };
+  return (
+    explanations[record.event ?? ''] ??
+    (record.event?.startsWith('store.')
+      ? 'A storage operation reported this result. Inspect the retained details.'
+      : record.event?.startsWith('smtp.') && ['failed', 'rejected'].includes(record.status ?? '')
+        ? 'The SMTP request was rejected. Inspect the retained protocol reason.'
+        : null)
+  );
+}
 function historyInstant(value: string) {
   return /^\d+$/.test(value)
     ? Number(value) * 1000
@@ -43,6 +91,10 @@ export function MessageTimeline({ queueId }: { queueId: string }) {
           <p className="break-all text-xs text-muted-foreground">
             {trace.data.message.from} → {trace.data.message.to.join(', ')}
           </p>
+          <div className="space-y-1 break-all text-xs text-muted-foreground">
+            <div>Submission span: {trace.data.message.spanId || 'Not retained'}</div>
+            <div>Message-ID: {trace.data.message.messageId || 'Not indexed in this legacy history'}</div>
+          </div>
           <p className="text-xs text-muted-foreground">
             Recipient states come from retained explicit outcomes. Relay acceptance is not final mailbox delivery;
             missing evidence remains unknown.
@@ -60,7 +112,10 @@ export function MessageTimeline({ queueId }: { queueId: string }) {
               <tbody>
                 {trace.data.recipients.map((recipient) => (
                   <tr key={recipient.address} className="border-b last:border-0">
-                    <td className="break-all p-3">{recipient.address}</td>
+                    <td className="break-all p-3">
+                      {recipient.address}
+                      <RecipientRoute recipient={recipient} />
+                    </td>
                     <td>
                       <Status value={recipient.status} />
                     </td>
@@ -79,22 +134,23 @@ export function MessageTimeline({ queueId }: { queueId: string }) {
           )}
           <h3 className="text-sm font-medium">Recorded timeline · {trace.data.events.length} events</h3>
           <ol className="space-y-3 border-l border-border pl-4">
-            {[...trace.data.events]
-              .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-              .map((record) => (
-                <li key={record.id} className="space-y-1 rounded-lg bg-muted/30 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <Status value={record.status} />
-                    <span className="text-muted-foreground">{time(record.createdAt)}</span>
-                  </div>
-                  <p className="break-all text-sm">{record.event}</p>
-                  {!!record.to?.length && (
-                    <p className="break-all text-xs text-muted-foreground">{record.to.join(', ')}</p>
-                  )}
-                  {record.details && <pre className="whitespace-pre-wrap break-words text-xs">{record.details}</pre>}
-                  {record.remoteIp && <p className="font-mono text-xs text-muted-foreground">{record.remoteIp}</p>}
-                </li>
-              ))}
+            {trace.data.events.map((record) => (
+              <li key={record.id} className="space-y-1 rounded-lg bg-muted/30 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <Status value={record.status} />
+                  <span className="text-muted-foreground">{time(record.createdAt)}</span>
+                </div>
+                <p className="break-all text-sm">{record.event}</p>
+                {eventExplanation(record) && (
+                  <p className="text-xs text-muted-foreground">{eventExplanation(record)}</p>
+                )}
+                {!!record.to?.length && (
+                  <p className="break-all text-xs text-muted-foreground">{record.to.join(', ')}</p>
+                )}
+                {record.details && <pre className="whitespace-pre-wrap break-words text-xs">{record.details}</pre>}
+                {record.remoteIp && <p className="font-mono text-xs text-muted-foreground">{record.remoteIp}</p>}
+              </li>
+            ))}
           </ol>
         </>
       )}
@@ -182,7 +238,7 @@ export function HistoryWorkspace({
           change({ ...draft, page: null, selected: null });
         }}
       >
-        {(['text', 'from', 'to', 'after', 'before', 'queueId'] as const).map((key) => (
+        {(['text', 'from', 'to', 'after', 'before', 'queueId', 'spanId', 'messageId'] as const).map((key) => (
           <label key={key} className="space-y-1 text-xs text-muted-foreground">
             {
               {
@@ -192,6 +248,8 @@ export function HistoryWorkspace({
                 after: 'From date',
                 before: 'Before date (exclusive)',
                 queueId: 'Exact queue ID',
+                spanId: 'Exact span ID',
+                messageId: 'Exact Message-ID',
               }[key]
             }
             <Input
@@ -244,9 +302,7 @@ export function HistoryWorkspace({
       )}
       {filters.category && (
         <p className="text-xs text-muted-foreground">
-          Event category:{' '}
-          {filters.category === 'nonDeliveryFailure' ? 'Non-delivery failure events' : 'Delivery failure events'} · all
-          directions in this view.
+          Event category: {EVENT_CATEGORIES[filters.category] ?? 'Unknown category'} · all directions in this view.
         </p>
       )}
       <p className="text-xs text-muted-foreground">
@@ -255,7 +311,8 @@ export function HistoryWorkspace({
       {mode === 'messages' && (
         <p className="text-xs text-muted-foreground">
           One row per queued message. Retries are events, not new messages. Pre-queue rejections and events without a
-          queue ID are available under Technical events.
+          queue ID are available under Technical events. Message-ID and header roles are indexed for new acceptances
+          after this update; missing legacy metadata is not inferred.
         </p>
       )}
       <Coverage start={query.data?.coverageStart} />
@@ -302,6 +359,7 @@ export function HistoryWorkspace({
                         <div key={recipient.address} className="mt-2 break-all text-xs">
                           <span className="text-muted-foreground">{recipient.address} · </span>
                           <Status value={recipient.status} />
+                          <RecipientRoute recipient={recipient} />
                         </div>
                       ))}
                     </td>
@@ -327,6 +385,7 @@ export function HistoryWorkspace({
                       <p className="mt-1 text-xs">{record.event}</p>
                     </td>
                     <td className="max-w-md p-3">
+                      {eventExplanation(record) && <p className="mb-1 text-xs">{eventExplanation(record)}</p>}
                       <pre className="whitespace-pre-wrap break-words text-xs">{record.details || '—'}</pre>
                     </td>
                     <td className="p-3">

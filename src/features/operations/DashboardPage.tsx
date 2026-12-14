@@ -156,6 +156,12 @@ export function DashboardPage() {
             >
               Unresolved alerts <span className="font-semibold tabular-nums">{count(data.unresolvedAlerts)}</span>
             </Link>
+            <Link
+              to={`${PATH}OperationsAlerts?status=active`}
+              className="inline-flex min-h-7 items-center gap-1 text-muted-foreground underline-offset-4 hover:underline"
+            >
+              {count(data.alerts)} awaiting acknowledgement
+            </Link>
             <span role="status" className="flex min-h-7 items-center gap-2">
               <span
                 aria-hidden="true"
@@ -297,6 +303,12 @@ export function DashboardPage() {
                   Current queue and unresolved alerts. Archive count covers retained copies, independent of the selected
                   period.
                 </p>
+                <Link
+                  to={`${PATH}OperationsAlerts?status=active`}
+                  className="mt-2 inline-block py-1 text-xs text-brand-text hover:underline"
+                >
+                  {count(data.alerts)} awaiting acknowledgement
+                </Link>
               </section>
               <section className="border-t pt-5" aria-labelledby="collection-title">
                 <h2 id="collection-title" className="text-sm font-medium">
@@ -336,7 +348,7 @@ export function DashboardPage() {
                   {typeof data.diskUsedPercent === 'number' && (
                     <div>
                       <div className="mb-2 flex justify-between gap-3">
-                        <dt className="text-muted-foreground">Mail volume used</dt>
+                        <dt className="text-muted-foreground">Mail filesystem used</dt>
                         <dd className="tabular-nums">{data.diskUsedPercent.toFixed(1)}%</dd>
                       </div>
                       <meter
@@ -344,33 +356,54 @@ export function DashboardPage() {
                         min={0}
                         max={100}
                         value={data.diskUsedPercent}
-                        aria-label="Mail volume used"
+                        aria-label="Mail filesystem used"
                       />
                       {typeof data.diskTotalBytes === 'number' && (
                         <p className="mt-1.5 text-muted-foreground">
                           {formatCapacity(data.diskUsedBytes)} of {formatCapacity(data.diskTotalBytes)}
                         </p>
                       )}
+                      <p className="mt-1.5 text-muted-foreground">Includes other data on the same filesystem.</p>
                     </div>
                   )}
                 </dl>
               </section>
               <section className="border-t pt-5" aria-labelledby="other-events-title">
                 <h2 id="other-events-title" className="text-sm font-medium">
-                  Other rejected events
+                  Non-delivery failures
                 </h2>
                 <p className="mt-2 font-display text-2xl font-semibold tabular-nums">
                   <Link
                     to={otherEventsLink}
-                    aria-label={`${count(data.securityRejectedEvents)} other rejected events. View events`}
+                    aria-label={`${count(data.securityRejectedEvents)} non-delivery failure events. View events`}
                     className="transition-colors hover:text-brand-text"
                   >
                     {count(data.securityRejectedEvents)}
                   </Link>
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  Authentication, security or protocol failures in this period. These are events, not failed emails.
+                  Failed or rejected events in this period, separate from queued delivery attempts.
                 </p>
+                <dl className="mt-3 divide-y text-xs">
+                  {[
+                    ['Inbound rejections', data.inboundRejectedEvents, 'inboundRejection'],
+                    ['Security / authentication', data.securityFailureEvents, 'securityFailure'],
+                    ['Storage errors', data.storageFailureEvents, 'storageFailure'],
+                    ['Other failures', data.otherRejectedEvents, 'otherFailure'],
+                  ].map(([label, value, category]) => (
+                    <div key={String(category)} className="flex items-center justify-between gap-3 py-2">
+                      <dt>
+                        <Link
+                          to={`${PATH}OperationsEvents?${new URLSearchParams({ ...historyDates, category: String(category) })}`}
+                          className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          {String(label)}
+                        </Link>
+                      </dt>
+                      <dd className="font-medium tabular-nums">{count(value as number | undefined)}</dd>
+                    </div>
+                  ))}
+                </dl>
                 <Link
                   to={otherEventsLink}
                   className="mt-2 inline-block py-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"

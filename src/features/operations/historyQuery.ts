@@ -4,6 +4,8 @@ export function readOperationsFilters(params: URLSearchParams): OperationsFilter
   const filters = { ...EMPTY_FILTERS };
   for (const key of Object.keys(EMPTY_FILTERS) as (keyof OperationsFilters)[]) filters[key] = params.get(key) ?? '';
   if (params.has('queueId')) filters.queueId = params.get('queueId') ?? '';
+  if (params.has('spanId')) filters.spanId = params.get('spanId') ?? '';
+  if (params.has('messageId')) filters.messageId = params.get('messageId') ?? '';
   if (params.has('category')) filters.category = params.get('category') ?? '';
   if (params.has('afterTs')) filters.after = params.get('afterTs') ?? '';
   if (params.has('beforeTs')) filters.before = params.get('beforeTs') ?? '';

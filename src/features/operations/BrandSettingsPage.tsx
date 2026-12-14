@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useOperationsAccess } from './access';
+import { brandChangeSummary } from './archiveTools';
 
 import { useState } from 'react';
 import { useUnsavedChangesGuard } from '@/components/forms/useUnsavedChangesGuard';
@@ -270,6 +271,16 @@ function BrandForm({ initial }: { initial: OperationsBrand }) {
           </p>
         </aside>
       </div>
+      {dirty && (
+        <section aria-label="Brand changes to save" className="border-t pt-4">
+          <h2 className="text-sm font-medium">Changes to save</h2>
+          <ul className="mt-2 list-inside list-disc space-y-1 break-words text-xs text-muted-foreground">
+            {brandChangeSummary(initial, draft).map((change, index) => (
+              <li key={index}>{change}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {validation && (
         <p role="alert" className="text-sm text-destructive">
           {validation}

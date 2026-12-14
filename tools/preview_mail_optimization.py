@@ -7,10 +7,12 @@ is used. Only binds 127.0.0.1. Fixtures live in tools and are not imported by Vi
 """
 import argparse
 import base64
+from datetime import datetime, timezone
 import hashlib
 import html
 import json
 import mimetypes
+import re
 from pathlib import Path
 import secrets
 import time
@@ -41,32 +43,121 @@ def messages(now):
     rows = []
     for index, state in enumerate(["partial", "transportAccepted", "accepted"]):
         qid = f"preview-queue-{index + 1}"
-        recipients = [dict(address="reader@example.test", status="transportAccepted" if index < 2 else "unknown", lastEventAt=now - 600 - index * 600)]
+        address = "reader@example.test" if index != 1 else "external@example.net"
+        recipients = [dict(address=address, status="transportAccepted" if index < 2 else "accepted",
+                           lastEventAt=now - 600 - index * 600, role="to" if index < 2 else "unknown",
+                           route="local" if index == 0 else "remote" if index == 1 else "unknown",
+                           routeHost="local" if index == 0 else "relay.example.test" if index == 1 else None,
+                           routeSource="SYNTHETIC explicit transport outcome" if index < 2 else "SYNTHETIC legacy record; route not retained" )]
         if index == 0:
-            recipients.append(dict(address="deferred@example.test", status="deferred", lastEventAt=now - 600))
-        rows.append(dict(id=qid, queueId=qid, createdAt=now - 900 - index * 600,
-                         lastEventAt=now - 600 - index * 600, **{"from": "sender@example.test"},
-                         to=[r["address"] for r in recipients], subject=["Mixed recipient outcomes", "Relay accepted — final delivery unknown", "Waiting for explicit recipient evidence"][index],
-                         direction="outbound", status=state, recipients=recipients,
-                         eventCount=3, archiveId=f"preview-archive-{index + 1}"))
+            recipients.extend([
+                dict(address="copy@example.net", status="deferred", lastEventAt=now - 600, role="cc", route="remote", routeHost="relay.example.test", routeSource="SYNTHETIC explicit recipient outcome"),
+                dict(address="envelope@example.net", status="accepted", lastEventAt=now - 900, role="envelope", route="unknown", routeHost=None, routeSource="SYNTHETIC envelope-only recipient; no route outcome"),
+            ])
+        row = dict(id=qid, queueId=qid, createdAt=now - 900 - index * 600,
+                   lastEventAt=now - 600 - index * 600, **{"from": "sender@example.test"},
+                   to=[r["address"] for r in recipients], subject=["Synthetic mixed local / Cc / envelope outcomes", "Synthetic relay accepted — final delivery unknown", "Synthetic legacy message — explicit recipient evidence unavailable"][index],
+                   spanId=str(800000000000000001 + index) if index < 2 else None,
+                   messageId=f"synthetic-preview-{index + 1}@example.test" if index < 2 else None,
+                   metadataCaptured=index < 2, direction="outbound", status=state, recipients=recipients,
+                   eventCount=0, archiveId=f"preview-archive-{index + 1}")
+        trace = events(row)
+        row["eventCount"] = len(trace)
+        row["lastEventAt"] = trace[-1]["createdAt"]
+        rows.append(row)
     return rows
 
 
 def events(message):
-    return [dict(id=f"{message['queueId']}-{i}", createdAt=message["createdAt"] + i * 100,
-                 queueId=message["queueId"], **{"from": message["from"]}, to=message["to"],
-                 subject=message["subject"], direction="outbound", status=state,
-                 event=event, details=detail, remoteIp="192.0.2.25")
-            for i, (state, event, detail) in enumerate([
-                ("accepted", "queue.authenticated-message-queued", "Synthetic queue acceptance"),
-                ("info", "delivery.connect", "Synthetic TLS connection to relay.example.test:465"),
-                (message["status"], "delivery.recipient-result", "Synthetic recipient results; no real SMTP request was made"),
-            ])]
+    acceptance = dict(status="accepted", event="queue.authenticated-message-queued", details="SYNTHETIC queue acceptance", to=message["to"], recipientScope="envelope", durability="transactional")
+    connection = dict(status="info", event="delivery.connect", details="SYNTHETIC TLS connection to relay.example.test:465; no network request", to=message["to"], recipientScope="envelope", transportHost="relay.example.test")
+    records = [acceptance, connection]
+    if message["status"] == "partial":
+        records.extend([
+            dict(status="transportAccepted", event="delivery.dsn-success", details="SYNTHETIC local transport acceptance", to=[message["to"][0]], recipientScope="event", transportHost="local"),
+            dict(status="failed", event="delivery.rcpt-to-failed", details="SYNTHETIC remote attempt failed before retry; not a final failure", to=[message["to"][1]], recipientScope="event", transportHost="relay.example.test"),
+            dict(status="deferred", event="delivery.dsn-temp-fail", details="SYNTHETIC recipient deferred; retry remains scheduled", to=[message["to"][1]], recipientScope="event", transportHost="relay.example.test"),
+        ])
+    elif message["status"] == "transportAccepted":
+        records.extend([
+            dict(status="transportAccepted", event="delivery.delivered", details="SYNTHETIC 250 relay acceptance; not final mailbox delivery", to=message["to"], recipientScope="event", transportHost="relay.example.test"),
+            dict(status="transportAccepted", event="delivery.dsn-success", details="SYNTHETIC recipient transport acknowledgement", to=message["to"], recipientScope="event", transportHost="relay.example.test"),
+        ])
+    records.append(dict(status="info", event="queue.rescheduled", details="SYNTHETIC queue bookkeeping; does not override recipient outcomes", to=message["to"], recipientScope="envelope"))
+    return [dict(id=f"{message['queueId']}-{index}", createdAt=message["createdAt"] + index * 60,
+                 queueId=message["queueId"], spanId=message.get("spanId"), messageId=message.get("messageId"),
+                 **{"from": message["from"]}, subject=message["subject"], direction="outbound", remoteIp="192.0.2.25", **record)
+            for index, record in enumerate(records)]
+
+
+def runtime_health(now):
+    tls = dict(checkedAt=now, status="warning", truncated=False,
+               scope="SYNTHETIC internal listener metadata only — no real certificate, TLS handshake, public proxy or CA validation.",
+               certificates=[
+                   dict(fingerprint="00" * 32, subject="CN=synthetic.example.test", issuer="CN=Synthetic fixture issuer", notBefore=now - 86400 * 30, notAfter=now + 86400 * 45, daysRemaining=45, hostnames=["synthetic.example.test"], subjectAlternativeNames=["synthetic.example.test"], status="pass", selfSigned=False, details="SYNTHETIC example of currently valid internal leaf dates; no public endpoint test."),
+                   dict(fingerprint="11" * 32, subject="CN=Synthetic internal fallback", issuer="CN=Synthetic internal fallback", notBefore=now - 86400, notAfter=now + 86400 * 7, daysRemaining=7, hostnames=["*"], subjectAlternativeNames=["localhost"], status="warning", selfSigned=True, details="SYNTHETIC self-signed fallback. This is not evidence of a public HTTPS failure."),
+               ])
+    routing = dict(checkedAt=now, status="unknown", conditions=2, defaultTarget="Synthetic relay", truncated=False,
+                   scope="SYNTHETIC live-core layout example. No actual policy, recipient evaluation, relay authentication or network operation was performed; credentials are not present.",
+                   branches=[dict(order=1, target="local", status="pass", details="SYNTHETIC literal built-in local target."), dict(order=2, target=None, status="unknown", details="SYNTHETIC dynamic target; not evaluated."), dict(order=0, target="Synthetic relay", status="pass", details="SYNTHETIC ELSE target resolves to the example runtime map.")],
+                   routes=[dict(name="local", type="local", status="pass", details="SYNTHETIC local transport."), dict(name="Synthetic relay", type="relay", host="relay.example.test", port=465, implicitTls=True, certificateValidation=True, authenticationConfigured=True, status="pass", details="SYNTHETIC loaded relay settings. No credentials exist in this fixture and authentication was not tested.")])
+    return tls, routing
+
+
+def alert_rows(now):
+    rows = []
+    examples = [("queueBacklog", "active", 3, 2, 3), ("securityFailures", "acknowledged", 7, 5, 7), ("storageErrors", "resolved", 7, 5, 0)]
+    for index, (kind, status, initial, threshold, current) in enumerate(examples):
+        created = now - 600 - index * 60
+        live = kind == "queueBacklog"
+        rule = dict(id=f"synthetic-rule-{index}", name=f"Synthetic {kind}", kind=kind, enabled=True, threshold=threshold, windowMinutes=15, cooldownMinutes=30)
+        trigger = dict(at=created, value=initial, threshold=threshold, windowMinutes=15, after=created if live else created - 900, before=created + 1, rule=rule, measurement="live" if live else "events", triggered=True, truncated=False)
+        latest = dict(at=now, value=current, threshold=threshold, windowMinutes=15, after=now if live else now - 900, before=now + 1, rule=rule, measurement=trigger["measurement"], triggered=status != "resolved", truncated=False)
+        rows.append(dict(id=f"synthetic-alert-{index}", createdAt=created, name=rule["name"], kind=kind, status=status, value=current, threshold=threshold, lastEvaluatedAt=now, ruleId=rule["id"], trigger=trigger, latestEvaluation=latest, acknowledgedAt=created + 30 if status == "acknowledged" else None, resolvedAt=now - 30 if status == "resolved" else None, resolutionReason="conditionCleared" if status == "resolved" else None, details="LOCAL SYNTHETIC trigger / acknowledgement / recovery example — not production evidence."))
+    return rows
+
+
+def fixture_timestamp(value):
+    try:
+        return int(value)
+    except ValueError:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return int((parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp())
+
+
+def failure_category(row):
+    if row.get("status") not in ("failed", "rejected"):
+        return None
+    event = row.get("event", "")
+    if event.startswith("delivery.") and row.get("queueId"):
+        return "deliveryFailure"
+    if event.startswith("store."):
+        return "storageFailure"
+    if event.startswith(("auth.", "security.", "smtp.auth-")) or event in ("smtp.relay-not-allowed", "smtp.missing-auth-directory", "smtp.auth-not-allowed"):
+        return "securityFailure"
+    if row.get("direction") == "inbound" and event.startswith("smtp."):
+        return "inboundRejection"
+    return "otherFailure"
+
+
+def diagnostic_events(now):
+    rows = []
+    for kind, name, age, count, direction in [("security", "auth.failed", 700, 7, "system"), ("storage", "store.data-corruption", 1000, 7, "system"), ("inbound", "smtp.mail-from-not-allowed", 500, 1, "inbound")]:
+        for index in range(count):
+            rows.append(dict(id=f"synthetic-{kind}-{index}", createdAt=now-age-index, event=name, status="rejected" if kind != "storage" else "failed", direction=direction, details=f"LOCAL SYNTHETIC {kind} event; not production evidence", to=[]))
+    return rows
 
 
 def filtered(rows, query):
     result = rows
-    for key in ["direction", "status", "queueId"]:
+    if query.get("after"):
+        result = [r for r in result if r.get("createdAt", 0) >= fixture_timestamp(query["after"][0])]
+    if query.get("before"):
+        result = [r for r in result if r.get("createdAt", 0) < fixture_timestamp(query["before"][0])]
+    if query.get("category"):
+        category = query["category"][0]
+        result = [r for r in result if (failure_category(r) not in (None, "deliveryFailure") if category == "nonDeliveryFailure" else failure_category(r) == category)]
+    for key in ["direction", "status", "queueId", "spanId", "messageId"]:
         if query.get(key):
             result = [r for r in result if r.get(key) == query[key][0]]
     for key, property_name in [("from", "from"), ("to", "to"), ("text", None)]:
@@ -87,13 +178,15 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def origin(self):
         return f"http://127.0.0.1:{self.server.server_port}"
 
-    def respond(self, data, status=200, content_type="application/json"):
+    def respond(self, data, status=200, content_type="application/json", headers=None):
         body = json.dumps(data).encode() if content_type == "application/json" else data
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -140,16 +233,16 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if path == "/api/account":
             return self.respond(dict(permissions=PERMISSIONS, edition="community", locale="en"))
         if path == "/api/operations/dashboard":
-            after = int(query.get("after", [str(now - 86400)])[0])
-            before = int(query.get("before", [str(now)])[0])
+            after = fixture_timestamp(query.get("after", [str(now - 86400)])[0])
+            before = fixture_timestamp(query.get("before", [str(now)])[0])
             hours = query.get("bucket", ["hour"])[0] == "hour"
             step = 3600 if hours else 86400
             count = min(31, max(1, (before - after + step - 1) // step))
-            points = [dict(timestamp=after + i * step, date=time.strftime("%Y-%m-%d", time.gmtime(after + i * step)), received=18 + (i * 7) % 31, sent=10 + (i * 11) % 23, failed=2 if i in [4, 11] else 0) for i in range(count)]
-            return self.respond(dict(coverageStart=now - 30 * 86400, received=sum(p["received"] for p in points), sent=sum(p["sent"] for p in points), failed=4, failedMessages=1, failureEvents=4, securityRejectedEvents=2,
-                                     pending=3, archived=982, alerts=1, unresolvedAlerts=1, oldestPendingAge=940,
+            points = [dict(timestamp=after + i * step, date=time.strftime("%Y-%m-%d", time.gmtime(after + i * step)), received=18 + (i * 7) % 31, sent=10 + (i * 11) % 23, failed=1 if i == min(4, count - 1) else 0) for i in range(count)]
+            return self.respond(dict(coverageStart=now - 30 * 86400, received=sum(p["received"] for p in points), sent=sum(p["sent"] for p in points), failed=1, failedMessages=1, failureEvents=1, securityRejectedEvents=15, inboundRejectedEvents=1, securityFailureEvents=7, storageFailureEvents=7, otherRejectedEvents=0,
+                                     pending=3, archived=982, alerts=1, unresolvedAlerts=2, oldestPendingAge=940,
                                      serverMemory=274 * 1024**2, diskAvailableBytes=38 * 1024**3, diskTotalBytes=80 * 1024**3, diskUsedBytes=42 * 1024**3, diskUsedPercent=52.5,
-                                     collector=dict(updatedAt=now, status="ok"), series=points, recentFailures=[events(messages(now)[0])[-1]],
+                                     collector=dict(updatedAt=now, status="ok"), series=points, recentFailures=[row for row in events(messages(now)[0]) if row["status"] in ("failed", "rejected")],
                                      window=dict(after=after, before=before, timezoneOffset=int(query.get("timezoneOffset", ["0"])[0]), bucket="hour" if hours else "day"),
                                      truncated=False, collectionWarnings=["LOCAL SYNTHETIC FIXTURE — no production data."]))
         if path == "/api/operations/domain-health":
@@ -158,7 +251,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 ("spf", "example.test", "warning", [], ["v=spf1 include:relay.example.test ~all"], "Synthetic policy example for layout review."),
                 ("dmarc", "_dmarc.example.test", "warning", [], ["v=DMARC1; p=none"], "Synthetic observation-only policy; no real DNS request made."),
             ]]
-            return self.respond(dict(checkedAt=now, domains=[dict(domain="example.test", checkedAt=now, checks=checks)], truncated=False, scope="synthetic local fixture"))
+            tls, routing = runtime_health(now)
+            return self.respond(dict(checkedAt=now, domains=[dict(domain="example.test", checkedAt=now, checks=checks)], truncated=False, scope="SYNTHETIC local fixture — not production observations", tls=tls, routing=routing))
         rows = messages(now)
         if path == "/api/operations/messages":
             return self.respond(page(filtered(rows, query), query, now))
@@ -172,21 +266,30 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if path == "/api/operations/branding":
             return self.respond(dict(displayName=BRAND["displayName"], logo=None, logoDark=None, icon=None, accentColor="#2563eb", accentColorDark="#60a5fa", colorScheme="auto", footerText=BRAND["footerText"], cookieNotice=""))
         if path == "/api/operations/archive":
-            copies = [dict(id=r["archiveId"], createdAt=r["createdAt"], queueId=r["queueId"], subject=r["subject"], **{"from": r["from"]}, to=r["to"], status="archived", direction="outbound", size=1498, expiresAt=now + 86400 * 365) for r in rows]
+            copies = [dict(id=f"preview-archive-{index + 1}", createdAt=now - 900 - index * 60, queueId=f"preview-queue-{index + 1}", subject=f"Synthetic archive message {index + 1}", **{"from": "sender@example.test"}, to=["reader@example.test"], status="archived", direction="outbound", size=1498, expiresAt=now + 86400 * 365) for index in range(55)]
             return self.respond(page(filtered(copies, query), query, now))
+        attachment_match = re.fullmatch(r"/api/operations/archive/preview-archive-(\d+)/attachments/(\d+)/download", path)
+        if attachment_match:
+            if not 1 <= int(attachment_match[1]) <= 55 or attachment_match[2] != "2":
+                return self.respond(dict(error="Synthetic attachment not found"), 404)
+            return self.respond(b"LOCAL SYNTHETIC retained attachment.\n", content_type="application/octet-stream", headers={"Content-Disposition": "attachment; filename=sample-report.txt"})
+        if re.fullmatch(r"/api/operations/archive/preview-archive-\d+/download", path):
+            return self.respond(b"From: sender@example.test\r\nTo: reader@example.test\r\nSubject: Synthetic archived message\r\n\r\nLOCAL SYNTHETIC fixture message.\r\n", content_type="message/rfc822", headers={"Content-Disposition": "attachment; filename=synthetic.eml"})
         if path.startswith("/api/operations/archive/"):
             archive_id = path.rsplit("/", 1)[-1]
             return self.respond(dict(record=dict(id=archive_id, createdAt=now - 900, status="archived", queueId="preview-queue-1", direction="outbound"),
                                      subject="Synthetic archived mail", **{"from": "sender@example.test"}, to="reader@example.test", cc="copy@example.test", messageId="preview-message@example.test", date="Synthetic date",
-                                     text="This is synthetic preview content. No production mailbox was read.", attachments=[dict(name="sample-report.txt", contentType="text/plain", size=180)],
+                                     text="This is synthetic preview content. No production mailbox was read.", attachments=[dict(partId="2", downloadable=True, name="sample-report.txt", contentType="text/plain", size=180)],
                                      headers=[dict(name="Message-ID", value="<preview-message@example.test>")], authenticationResults=["Synthetic declaration only; not real validation"], textTruncated=False, parseError=False))
         if path in ["/api/operations/events", "/api/operations/inbound", "/api/operations/outbound"]:
             all_events = [e for row in rows for e in events(row)] if path.endswith(("events", "outbound")) else []
+            if path.endswith("events"):
+                all_events.extend(diagnostic_events(now))
             return self.respond(page(filtered(all_events, query), query, now))
         if path == "/api/operations/alerts":
-            return self.respond(page([dict(id="preview-alert", createdAt=now - 600, name="Synthetic queue threshold", kind="queueBacklog", status="active", value=3, threshold=2, lastEvaluatedAt=now, ruleId="preview-rule", details="Preview only: three synthetic queued messages.")], query, now))
+            return self.respond(page(filtered(alert_rows(now), query), query, now))
         if path == "/api/operations/audit":
-            return self.respond(page([dict(id="preview-audit", createdAt=now - 100, action="archive.read", actor=1, actorName="Synthetic operator", target="preview-archive-1", outcome="success", remoteIp="127.0.0.1")], query, now))
+            return self.respond(page([dict(id="preview-audit", createdAt=now - 100, action="operations.archive.attachment.export", actor=1, actorName="Synthetic operator", target="preview-archive-1/attachments/2", outcome="access", remoteIp="127.0.0.1")], query, now))
         if path.startswith(("/api/", "/jmap/")):
             return self.respond(dict(error="Not implemented by this read-only synthetic fixture"), 404)
         candidate = (self.server.dist / path.lstrip("/")).resolve()
