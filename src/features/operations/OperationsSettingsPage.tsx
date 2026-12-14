@@ -3,12 +3,14 @@
 import { useOperationsAccess } from './access';
 
 import { useState } from 'react';
+import { useUnsavedChangesGuard } from '@/components/forms/useUnsavedChangesGuard';
+import { UnsavedChangesDialog } from '@/components/forms/UnsavedChangesDialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { PageProps } from '@/extensions/types';
 import { getConfig, saveConfig, type AlertRule, type OperationsConfig } from './api';
-import { ALERT_KINDS, validateConfig } from './model';
+import { ALERT_KINDS, validateConfig, ruleChanges } from './model';
 import { AccessDenied, QueryState, WorkspaceHeader } from './shared';
 
 export function OperationsSettingsPage({ viewName }: PageProps) {
@@ -43,6 +45,8 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
   const access = useOperationsAccess();
   const client = useQueryClient();
   const [draft, setDraft] = useState<OperationsConfig>(() => structuredClone(initial));
+  const [diskUnits, setDiskUnits] = useState<Record<string, number>>({});
+  const [preset, setPreset] = useState<AlertRule['kind']>('deliveryFailures');
   const [validation, setValidation] = useState('');
   const save = useMutation({
     mutationFn: saveConfig,
@@ -52,6 +56,7 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
     },
   });
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const guard = useUnsavedChangesGuard(dirty && !save.isSuccess);
   const updateRule = (index: number, update: Partial<AlertRule>) => {
     setDraft({
       ...draft,
@@ -59,6 +64,9 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
     });
     save.reset();
   };
+  const changedFields = (['historyDays', 'auditDays', 'archiveDays', 'archiveEnabled', 'alertRules'] as const).filter(
+    (key) => JSON.stringify(draft[key]) !== JSON.stringify(initial[key]),
+  );
   return (
     <form
       className="space-y-6"
@@ -175,7 +183,20 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
                   <select
                     className="h-10 w-full rounded-md border bg-background px-3 text-sm text-foreground"
                     value={rule.kind}
-                    onChange={(event) => updateRule(index, { kind: event.target.value as AlertRule['kind'] })}
+                    onChange={(event) => {
+                      const kind = event.target.value as AlertRule['kind'];
+                      updateRule(index, {
+                        kind,
+                        threshold:
+                          kind === 'lowDiskSpace'
+                            ? 5 * 1024 ** 3
+                            : rule.kind === 'lowDiskSpace'
+                              ? kind === 'queueBacklog'
+                                ? 100
+                                : 5
+                              : rule.threshold,
+                      });
+                    }}
                   >
                     {Object.entries(ALERT_KINDS).map(([value, label]) => (
                       <option key={value} value={value}>
@@ -184,11 +205,17 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
                     ))}
                   </select>
                 </label>
-                {(['threshold', 'windowMinutes', 'cooldownMinutes'] as const).map((key) => (
+                {(
+                  [
+                    'threshold',
+                    ...(rule.kind === 'queueBacklog' || rule.kind === 'lowDiskSpace' ? [] : ['windowMinutes']),
+                    'cooldownMinutes',
+                  ] as ('threshold' | 'windowMinutes' | 'cooldownMinutes')[]
+                ).map((key) => (
                   <label key={key} className="space-y-1 text-xs text-muted-foreground">
                     {
                       {
-                        threshold: rule.kind === 'lowDiskSpace' ? 'Free space below (bytes)' : 'Threshold',
+                        threshold: rule.kind === 'lowDiskSpace' ? 'Free space below' : 'Threshold',
                         windowMinutes: 'Window (minutes)',
                         cooldownMinutes: 'Cooldown (minutes)',
                       }[key]
@@ -197,26 +224,65 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
                       className="text-foreground"
                       type="number"
                       required
-                      min={1}
+                      min={
+                        key === 'threshold' && rule.kind === 'lowDiskSpace' ? 1 / (diskUnits[rule.id] ?? 1024 ** 3) : 1
+                      }
                       max={key === 'threshold' ? Number.MAX_SAFE_INTEGER : 10080}
-                      step={1}
-                      value={rule[key]}
-                      onChange={(event) => updateRule(index, { [key]: Number(event.target.value) })}
+                      step={key === 'threshold' && rule.kind === 'lowDiskSpace' ? 'any' : 1}
+                      value={
+                        key === 'threshold' && rule.kind === 'lowDiskSpace'
+                          ? rule.threshold / (diskUnits[rule.id] ?? 1024 ** 3)
+                          : rule[key]
+                      }
+                      onChange={(event) =>
+                        updateRule(index, {
+                          [key]:
+                            key === 'threshold' && rule.kind === 'lowDiskSpace'
+                              ? Math.round(Number(event.target.value) * (diskUnits[rule.id] ?? 1024 ** 3))
+                              : Number(event.target.value),
+                        })
+                      }
                     />
+                    {key === 'threshold' && rule.kind === 'lowDiskSpace' && (
+                      <select
+                        aria-label="Capacity unit"
+                        className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-foreground"
+                        value={diskUnits[rule.id] ?? 1024 ** 3}
+                        onChange={(event) => setDiskUnits({ ...diskUnits, [rule.id]: Number(event.target.value) })}
+                      >
+                        <option value={1}>Bytes</option>
+                        <option value={1024 ** 2}>MiB</option>
+                        <option value={1024 ** 3}>GiB</option>
+                      </select>
+                    )}
                   </label>
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
                 {rule.kind === 'lowDiskSpace'
-                  ? 'Triggers when available disk space falls below the threshold in bytes.'
+                  ? `Triggers when available mail storage falls below ${rule.threshold.toLocaleString()} bytes. The window does not apply to this live measurement.`
                   : rule.kind === 'queueBacklog'
-                    ? 'Checks the current queue size and triggers at or above threshold.'
+                    ? 'Checks the current queue size and triggers at or above threshold. The window does not apply to this live measurement.'
                     : 'Counts matching events within the selected window and triggers at or above threshold.'}{' '}
                 Cooldown limits repeated alerts.
               </p>
             </section>
           ))}
           {!draft.alertRules.length && <p className="py-6 text-sm text-muted-foreground">No alert rules configured.</p>}
+          <label className="block max-w-sm space-y-2 text-sm">
+            New rule template
+            <select
+              className="h-10 w-full rounded-md border bg-background px-3"
+              value={preset}
+              onChange={(event) => setPreset(event.target.value as AlertRule['kind'])}
+            >
+              {Object.entries(ALERT_KINDS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
           <Button
             type="button"
             variant="outline"
@@ -228,9 +294,9 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
                   ...draft.alertRules,
                   {
                     id: crypto.randomUUID(),
-                    name: 'Delivery failures',
-                    kind: 'deliveryFailures',
-                    threshold: 5,
+                    name: ALERT_KINDS[preset],
+                    kind: preset,
+                    threshold: preset === 'lowDiskSpace' ? 5 * 1024 ** 3 : preset === 'queueBacklog' ? 100 : 5,
                     windowMinutes: 15,
                     cooldownMinutes: 30,
                     enabled: true,
@@ -244,6 +310,25 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
           </Button>
         </fieldset>
       )}
+      {dirty && (
+        <section className="border-t pt-4" aria-label="Changes to save">
+          <h2 className="text-sm font-medium">Changes to save</h2>
+          <ul className="mt-2 list-inside list-disc text-xs text-muted-foreground">
+            {changedFields
+              .filter((field) => field !== 'alertRules')
+              .map((field) => (
+                <li key={field}>
+                  {field === 'archiveEnabled'
+                    ? `Archive capture: ${initial.archiveEnabled ? 'enabled' : 'disabled'} → ${draft.archiveEnabled ? 'enabled' : 'disabled'}`
+                    : `${field.replace('Days', '')} retention: ${initial[field]} → ${draft[field]} days`}
+                </li>
+              ))}
+            {ruleChanges(initial.alertRules, draft.alertRules).map((change, index) => (
+              <li key={`rule-${index}`}>{change}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {validation && (
         <p role="alert" className="text-sm text-destructive">
           {validation}
@@ -255,7 +340,9 @@ function ConfigForm({ initial, rulesOnly }: { initial: OperationsConfig; rulesOn
           Settings saved.
         </p>
       )}
-      <div className="flex items-center gap-3 border-t pt-5">
+      <UnsavedChangesDialog blocker={guard.blocker} />
+      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t bg-background/95 py-4 backdrop-blur">
+        {dirty && <span className="mr-auto text-xs text-muted-foreground">Unsaved changes</span>}
         <Button type="submit" disabled={!access.canConfigure || !dirty || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save changes'}
         </Button>

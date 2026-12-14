@@ -62,7 +62,14 @@ export function QueryState({ loading, error, retry }: { loading?: boolean; error
   );
 }
 export function Status({ value }: { value: string | undefined }) {
-  const tone = value && ['failed', 'rejected', 'active'].includes(value) ? 'text-destructive' : 'text-foreground';
+  const tone =
+    value && ['failed', 'rejected', 'active'].includes(value)
+      ? 'text-destructive'
+      : value && ['deferred', 'partial', 'acknowledged'].includes(value)
+        ? 'text-warning'
+        : value === 'unknown'
+          ? 'text-muted-foreground'
+          : 'text-foreground';
   return <span className={`font-medium ${tone}`}>{value ? (STATUS_LABELS[value] ?? value) : '—'}</span>;
 }
 

@@ -22,31 +22,38 @@ export const PAGES: readonly PageOverride[] = [
     'MailArchive',
     'OperationsAudit',
     'OperationsAlerts',
+    'OperationsEvents',
+    'DomainHealth',
     'OperationsRetention',
     'OperationsAlertRules',
     'OperationsBranding',
   ].map((name): PageOverride => ({
     match: { customComponent: name },
     component:
-      name === 'OperationsDashboard'
+      name === 'DomainHealth'
         ? lazyPage(
-            () => import('@/features/operations/DashboardPage'),
-            (m) => m.DashboardPage,
+            () => import('@/features/operations/DomainHealthPage'),
+            (m) => m.DomainHealthPage,
           )
-        : name === 'OperationsBranding'
+        : name === 'OperationsDashboard'
           ? lazyPage(
-              () => import('@/features/operations/BrandSettingsPage'),
-              (m) => m.BrandSettingsPage,
+              () => import('@/features/operations/DashboardPage'),
+              (m) => m.DashboardPage,
             )
-          : name === 'OperationsRetention' || name === 'OperationsAlertRules'
+          : name === 'OperationsBranding'
             ? lazyPage(
-                () => import('@/features/operations/OperationsSettingsPage'),
-                (m) => m.OperationsSettingsPage,
+                () => import('@/features/operations/BrandSettingsPage'),
+                (m) => m.BrandSettingsPage,
               )
-            : lazyPage(
-                () => import('@/features/operations/OperationsPage'),
-                (m) => m.OperationsPage,
-              ),
+            : name === 'OperationsRetention' || name === 'OperationsAlertRules'
+              ? lazyPage(
+                  () => import('@/features/operations/OperationsSettingsPage'),
+                  (m) => m.OperationsSettingsPage,
+                )
+              : lazyPage(
+                  () => import('@/features/operations/OperationsPage'),
+                  (m) => m.OperationsPage,
+                ),
     gate: { permission: 'impersonate', allPermissions: ['sysAccountQuery'] },
   })),
   {

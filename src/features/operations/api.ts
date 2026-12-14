@@ -3,9 +3,14 @@
 import { apiFetch, apiFetchJson } from '@/services/api';
 
 export const OPERATIONS_READ = ['impersonate', 'sysAccountQuery'] as const;
-export type Collection = 'inbound' | 'outbound' | 'archive' | 'audit' | 'alerts';
+export type Collection = 'inbound' | 'outbound' | 'archive' | 'audit' | 'alerts' | 'events';
 export interface OperationsRecord {
   id: string;
+  messageId?: string;
+  recipient?: string;
+  actorName?: string;
+  actorEmail?: string;
+  archiveId?: string;
   createdAt: number;
   from?: string;
   to?: string[];
@@ -44,6 +49,8 @@ export interface OperationsFilters {
   before: string;
   status: string;
   direction: string;
+  queueId?: string;
+  category?: string;
 }
 export const EMPTY_FILTERS: OperationsFilters = {
   text: '',
@@ -63,6 +70,37 @@ export interface PageResult {
   truncated?: boolean;
   collectionWarnings?: string[];
 }
+export interface MessageRecipient {
+  address: string;
+  status: string;
+  lastEventAt: number;
+}
+export interface MessageSummary {
+  id: string;
+  queueId: string;
+  createdAt: number;
+  lastEventAt: number;
+  from: string;
+  to: string[];
+  subject: string;
+  direction: 'inbound' | 'outbound' | 'system';
+  status: string;
+  recipients: MessageRecipient[];
+  eventCount: number;
+  archiveId: string | null;
+}
+export interface MessagePage extends Omit<PageResult, 'items'> {
+  items: MessageSummary[];
+}
+export interface MessageTrace {
+  message: MessageSummary;
+  recipients: MessageRecipient[];
+  events: OperationsRecord[];
+  archiveId: string | null;
+  truncated?: boolean;
+  coverageStart: number | null;
+  collectionWarnings?: string[];
+}
 export interface Dashboard {
   coverageStart: number | null;
   received: number;
@@ -73,13 +111,28 @@ export interface Dashboard {
   alerts: number;
   serverMemory?: number | null;
   diskAvailableBytes?: number | null;
+  diskTotalBytes?: number | null;
+  diskUsedBytes?: number | null;
+  diskUsedPercent?: number | null;
+  failedMessages?: number;
+  failureEvents?: number;
+  securityRejectedEvents?: number;
+  unresolvedAlerts?: number;
+  oldestPendingAge?: number | null;
+  window?: DashboardWindow;
   collector?: { updatedAt?: number; status?: string } | null;
-  series: { date: string; received: number; sent: number; failed: number }[];
+  series: { timestamp?: number; date: string; received: number; sent: number; failed: number }[];
   recentFailures: OperationsRecord[];
   truncated?: boolean;
   failedUnit?: string;
   sentUnit?: string;
   collectionWarnings?: string[];
+}
+export interface DashboardWindow {
+  after: number;
+  before: number;
+  timezoneOffset: number;
+  bucket: 'hour' | 'day';
 }
 export interface ArchiveDetail {
   record: OperationsRecord;
@@ -87,6 +140,11 @@ export interface ArchiveDetail {
   from: string;
   to: string;
   text: string;
+  cc?: string;
+  date?: string;
+  messageId?: string;
+  headers?: { name: string; value: string }[];
+  authenticationResults?: string[];
   textTruncated?: boolean;
   parseError?: boolean;
   attachments: { name: string; contentType: string; size: number }[];
@@ -119,7 +177,23 @@ export interface OperationsBrand {
   footerText: string;
   cookieNotice: string;
 }
+export interface DomainHealthCheck {
+  type: 'spf' | 'dmarc' | 'dkim';
+  name: string;
+  status: 'pass' | 'fail' | 'warning' | 'unknown';
+  expected: string[];
+  observed: string[];
+  details: string;
+}
+export interface DomainHealthReport {
+  checkedAt: number;
+  domains: { domain: string; checkedAt: number; checks: DomainHealthCheck[] }[];
+  truncated: boolean;
+  scope: string;
+}
 const BASE = '/api/operations';
+export const getDomainHealth = (signal?: AbortSignal) =>
+  apiFetchJson<DomainHealthReport>(`${BASE}/domain-health`, { signal });
 
 /** Local calendar dates are converted to instants so the date controls match the operator's timezone. */
 export function listQuery(filters: OperationsFilters, page: number, limit = 50): string {
@@ -128,10 +202,12 @@ export function listQuery(filters: OperationsFilters, page: number, limit = 50):
     limit: String(Math.min(100, Math.max(1, Math.trunc(limit)))),
   });
   for (const [key, raw] of Object.entries(filters)) {
-    const value = raw.trim();
+    const value = (raw ?? '').trim();
     if (!value) continue;
     if (key === 'after' || key === 'before') {
-      const date = new Date(`${value}T00:00:00`);
+      const date = /^\d+$/.test(value)
+        ? new Date(Number(value) * 1000)
+        : new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
       if (Number.isNaN(date.getTime())) throw new Error('Choose a valid date.');
       params.set(key, date.toISOString());
     } else params.set(key, value);
@@ -140,7 +216,21 @@ export function listQuery(filters: OperationsFilters, page: number, limit = 50):
 }
 export const getOperations = (collection: Collection, filters: OperationsFilters, page: number, signal?: AbortSignal) =>
   apiFetchJson<PageResult>(`${BASE}/${collection}?${listQuery(filters, page)}`, { signal });
-export const getDashboard = (signal?: AbortSignal) => apiFetchJson<Dashboard>(`${BASE}/dashboard`, { signal });
+export const getMessages = (filters: OperationsFilters, page: number, signal?: AbortSignal) =>
+  apiFetchJson<MessagePage>(`${BASE}/messages?${listQuery(filters, page)}`, { signal });
+export const getMessageTrace = (queueId: string, signal?: AbortSignal) =>
+  apiFetchJson<MessageTrace>(`${BASE}/messages/${encodeURIComponent(queueId)}`, { signal });
+export const getDashboard = (signal?: AbortSignal, window?: DashboardWindow) => {
+  const params = window
+    ? new URLSearchParams({
+        after: String(window.after),
+        before: String(window.before),
+        timezoneOffset: String(window.timezoneOffset),
+        bucket: window.bucket,
+      })
+    : undefined;
+  return apiFetchJson<Dashboard>(`${BASE}/dashboard${params ? `?${params}` : ''}`, { signal });
+};
 export const getArchive = (id: string, signal?: AbortSignal) =>
   apiFetchJson<ArchiveDetail>(`${BASE}/archive/${encodeURIComponent(id)}`, { signal });
 export const acknowledgeAlert = (id: string) =>

@@ -3,6 +3,8 @@
 import { useOperationsAccess } from './access';
 
 import { useState } from 'react';
+import { useUnsavedChangesGuard } from '@/components/forms/useUnsavedChangesGuard';
+import { UnsavedChangesDialog } from '@/components/forms/UnsavedChangesDialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,6 +54,7 @@ function BrandForm({ initial }: { initial: OperationsBrand }) {
     },
   });
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const guard = useUnsavedChangesGuard(dirty && !save.isSuccess);
   const logo = mode === 'dark' ? (draft.logoDark ?? draft.logo) : draft.logo;
   const palette = derivePalette(draft.accentColor, draft.accentColorDark);
   function update<K extends keyof OperationsBrand>(key: K, value: OperationsBrand[K]) {
@@ -278,7 +281,9 @@ function BrandForm({ initial }: { initial: OperationsBrand }) {
           Brand saved and refreshed.
         </p>
       )}
-      <div className="flex items-center gap-3 border-t pt-5">
+      <UnsavedChangesDialog blocker={guard.blocker} />
+      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t bg-background/95 py-4 backdrop-blur">
+        {dirty && <span className="mr-auto text-xs text-muted-foreground">Unsaved changes</span>}
         <Button type="submit" disabled={!access.canBrand || !dirty || save.isPending || reading}>
           {save.isPending ? 'Saving…' : reading ? 'Reading image…' : 'Save brand'}
         </Button>

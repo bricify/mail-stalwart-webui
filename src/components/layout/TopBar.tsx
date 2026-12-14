@@ -38,6 +38,7 @@ export function TopBar() {
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
@@ -46,6 +47,13 @@ export function TopBar() {
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const { layouts: navigableLayouts, landingPath } = useLayoutNavigation();
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const onBreakpoint = (event: MediaQueryListEvent) => setSidebarOpen(event.matches);
+    desktop.addEventListener('change', onBreakpoint);
+    return () => desktop.removeEventListener('change', onBreakpoint);
+  }, [setSidebarOpen]);
 
   useEffect(() => {
     function handleGlobalKeyDown(e: KeyboardEvent) {
@@ -59,7 +67,7 @@ export function TopBar() {
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 flex h-16 items-center gap-4 bg-background/80 px-4 backdrop-blur-xl backdrop-saturate-150 sm:px-5">
+    <header className="sticky top-0 z-40 flex h-16 items-center gap-2 bg-background/80 px-4 sm:gap-4 backdrop-blur-xl backdrop-saturate-150 sm:px-5">
       <Button
         variant="ghost"
         size="icon"
@@ -74,7 +82,10 @@ export function TopBar() {
 
       <Tooltip>
         <TooltipTrigger asChild>
-          <Link to="/" className="flex shrink-0 items-center md:w-[228px]">
+          <Link
+            to="/"
+            className="flex min-w-0 flex-1 items-center overflow-hidden md:w-[228px] md:flex-none md:shrink-0"
+          >
             <Logo />
           </Link>
         </TooltipTrigger>
@@ -100,7 +111,7 @@ export function TopBar() {
         </button>
       </div>
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <Button
           variant="ghost"
           size="icon"

@@ -7,6 +7,10 @@ import {
   archiveDownload,
   EMPTY_FILTERS,
   getArchive,
+  getDashboard,
+  getMessages,
+  getMessageTrace,
+  getDomainHealth,
   getOperations,
   listQuery,
   saveConfig,
@@ -111,4 +115,41 @@ it('reads canonical brand configuration after the backend acknowledges a success
 it('sends the transportAccepted enum unchanged instead of a display label or delivered status', () => {
   const query = new URLSearchParams(listQuery({ ...EMPTY_FILTERS, status: 'transportAccepted' }, 0));
   expect(query.get('status')).toBe('transportAccepted');
+});
+
+it('preserves exact dashboard and trace boundaries without rounding to local dates', async () => {
+  const signal = new AbortController().signal;
+  const window = { after: 1797200011, before: 1797201011, timezoneOffset: 480, bucket: 'hour' as const };
+  await getDashboard(signal, window);
+  expect(apiFetchJson).toHaveBeenLastCalledWith(
+    '/api/operations/dashboard?after=1797200011&before=1797201011&timezoneOffset=480&bucket=hour',
+    { signal },
+  );
+  const query = new URLSearchParams(
+    listQuery(
+      {
+        ...EMPTY_FILTERS,
+        after: '2026-12-14T01:02:03Z',
+        before: '1797201011',
+        category: 'deliveryFailure',
+        queueId: '123',
+      },
+      0,
+    ),
+  );
+  expect(query.get('after')).toBe('2026-12-14T01:02:03.000Z');
+  expect(query.get('before')).toBe(new Date(1797201011 * 1000).toISOString());
+  expect(query.get('queueId')).toBe('123');
+  expect(query.get('category')).toBe('deliveryFailure');
+});
+it('keeps message summaries, exact timelines and DNS health authenticated and cancellable', async () => {
+  const signal = new AbortController().signal;
+  await getMessages({ ...EMPTY_FILTERS, direction: 'outbound' }, 1, signal);
+  expect(apiFetchJson).toHaveBeenLastCalledWith('/api/operations/messages?page=1&limit=50&direction=outbound', {
+    signal,
+  });
+  await getMessageTrace('12/a', signal);
+  expect(apiFetchJson).toHaveBeenLastCalledWith('/api/operations/messages/12%2Fa', { signal });
+  await getDomainHealth(signal);
+  expect(apiFetchJson).toHaveBeenLastCalledWith('/api/operations/domain-health', { signal });
 });

@@ -2,7 +2,9 @@
 
 import { useOperationsAccess } from './access';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { HistoryWorkspace } from './HistoryWorkspace';
+import { operationPage, readOperationsFilters, updateOperationsQuery } from './historyQuery';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -85,6 +87,7 @@ function RecordDetails({
   const archive = useQuery({
     queryKey: ['operations', access.identity, 'archive-detail', record.id],
     enabled: access.permitted && collection === 'archive',
+    staleTime: 30_000,
     queryFn: ({ signal }) => getArchive(record.id, signal),
   });
   const [exporting, setExporting] = useState(false);
@@ -103,7 +106,10 @@ function RecordDetails({
   const fields =
     collection === 'audit'
       ? [
-          ['Actor', record.actor === undefined ? '—' : String(record.actor)],
+          [
+            'Actor',
+            record.actorName || record.actorEmail || (record.actor === undefined ? '—' : `Account ${record.actor}`),
+          ],
           ['Action', record.action],
           ['Target', record.target],
           ['Outcome', record.outcome],
@@ -162,9 +168,24 @@ function RecordDetails({
       {collection === 'archive' && record.queueId && (
         <Button variant="outline" size="sm" asChild>
           <Link
-            to={`/Management/CustomComponent/${record.direction === 'inbound' ? 'InboundHistory' : 'OutboundHistory'}?text=${encodeURIComponent(record.queueId)}`}
+            to={`/Management/CustomComponent/${record.direction === 'inbound' ? 'InboundHistory' : 'OutboundHistory'}?queueId=${encodeURIComponent(record.queueId)}&selected=${encodeURIComponent(record.queueId)}`}
           >
             View delivery events
+          </Link>
+        </Button>
+      )}
+      {collection === 'alerts' && (
+        <Button variant="outline" size="sm" asChild>
+          <Link
+            to={
+              record.kind === 'queueBacklog'
+                ? '/Management/x:QueuedMessage'
+                : record.kind === 'lowDiskSpace'
+                  ? '/Management/CustomComponent/OperationsDashboard'
+                  : `/Management/CustomComponent/OperationsEvents${record.kind === 'deliveryFailures' ? '?category=deliveryFailure' : ''}`
+            }
+          >
+            Inspect related activity
           </Link>
         </Button>
       )}
@@ -185,6 +206,12 @@ function RecordDetails({
               <p className="break-all text-xs text-muted-foreground">
                 {archive.data.from} → {archive.data.to}
               </p>
+              {!!archive.data.cc?.length && (
+                <p className="break-all text-xs text-muted-foreground">Cc: {archive.data.cc}</p>
+              )}
+              {archive.data.messageId && (
+                <p className="break-all font-mono text-xs">Message-ID: {archive.data.messageId}</p>
+              )}
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-sans text-sm">
                 {archive.data.text ||
                   'No plain-text preview available. Download the original message to inspect its contents.'}
@@ -210,6 +237,29 @@ function RecordDetails({
                   ))}
                 </div>
               )}
+              {!!archive.data.authenticationResults?.length && (
+                <section className="rounded-lg bg-muted p-3">
+                  <h4 className="text-sm font-medium">Authentication declarations in archived copy</h4>
+                  {archive.data.authenticationResults.map((result, index) => (
+                    <pre key={index} className="mt-2 whitespace-pre-wrap break-all text-xs">
+                      {result}
+                    </pre>
+                  ))}
+                </section>
+              )}
+              <details className="rounded-lg border p-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  Stored headers & authentication declarations
+                </summary>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  These headers are from the archived copy, not a fresh independent check. Outbound archives may precede
+                  relay modifications.
+                </p>
+                <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+                  {archive.data.headers?.map((header) => `${header.name}: ${header.value}`).join('\n') ||
+                    'No stored headers available.'}
+                </pre>
+              </details>
               <p className="text-xs text-muted-foreground">
                 The original EML includes all message parts and attachments. Opening and downloading archive entries are
                 audited.
@@ -233,6 +283,9 @@ function RecordDetails({
 export function OperationsPage({ viewName }: PageProps) {
   const component = viewName.split('/').at(-1) ?? '';
   const pageInfo = PAGES[component];
+  if (component === 'OperationsEvents') return <HistoryWorkspace direction="events" title="Event history" />;
+  if (pageInfo?.collection === 'inbound' || pageInfo?.collection === 'outbound')
+    return <HistoryWorkspace direction={pageInfo.collection} title={pageInfo.title} />;
   return pageInfo ? (
     <OperationsList key={pageInfo.collection} {...pageInfo} />
   ) : (
@@ -250,23 +303,26 @@ function OperationsList({
 }) {
   const access = useOperationsAccess();
   const client = useQueryClient();
-  const [searchParams] = useSearchParams();
-  const [draft, setDraft] = useState<OperationsFilters>(() => ({
-    ...EMPTY_FILTERS,
-    text: searchParams.get('text') ?? '',
-  }));
-  const [filters, setFilters] = useState<OperationsFilters>(() => ({
-    ...EMPTY_FILTERS,
-    text: searchParams.get('text') ?? '',
-  }));
-  const [page, setPage] = useState(0);
-  const [selected, setSelected] = useState<OperationsRecord | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const serialized = JSON.stringify(readOperationsFilters(searchParams));
+  const filters = useMemo(() => JSON.parse(serialized) as OperationsFilters, [serialized]);
+  const [draftState, setDraftState] = useState({ key: serialized, value: filters });
+  const draft = draftState.key === serialized ? draftState.value : filters;
+  const setDraft = (value: OperationsFilters) => setDraftState({ key: serialized, value });
+  const setFilters = (value: OperationsFilters) =>
+    setSearchParams(updateOperationsQuery(searchParams, { ...value, page: null, selected: null }));
+  const page = operationPage(searchParams);
+  const setPage = (value: number) =>
+    setSearchParams(updateOperationsQuery(searchParams, { page: value ? String(value + 1) : null, selected: null }));
+  const selectedId = searchParams.get('selected');
+  const setSelected = (record: OperationsRecord | null) =>
+    setSearchParams(updateOperationsQuery(searchParams, { selected: record?.id ?? null }));
   const [filterError, setFilterError] = useState('');
   const query = useQuery({
     queryKey: ['operations', access.identity, collection, filters, page],
     enabled: access.permitted,
     queryFn: ({ signal }) => getOperations(collection, filters, page, signal),
-    refetchInterval: selected ? false : 30_000,
+    refetchInterval: selectedId ? false : 30_000,
   });
   const capture = useQuery({
     queryKey: ['operations', access.identity, 'config'],
@@ -278,7 +334,6 @@ function OperationsList({
     mutationFn: acknowledgeAlert,
     onSuccess: () => void client.invalidateQueries({ queryKey: ['operations', access.identity] }),
   });
-  if (!access.permitted) return <AccessDenied />;
   const mail = ['inbound', 'outbound', 'archive'].includes(collection);
   const statusOptions =
     collection === 'alerts'
@@ -289,6 +344,14 @@ function OperationsList({
           ? []
           : HISTORY_STATUSES;
   const rows = query.data?.items ?? [];
+  const selectedArchive = useQuery({
+    queryKey: ['operations', access.identity, 'archive-detail', selectedId],
+    enabled: access.permitted && collection === 'archive' && !!selectedId,
+    staleTime: 30_000,
+    queryFn: ({ signal }) => getArchive(selectedId!, signal),
+  });
+  const selected = rows.find((record) => record.id === selectedId) ?? selectedArchive.data?.record ?? null;
+  if (!access.permitted) return <AccessDenied />;
   return (
     <div className="space-y-5 py-4">
       <WorkspaceHeader title={title} description={description}>
@@ -325,13 +388,17 @@ function OperationsList({
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (draft.after && draft.before && draft.after >= draft.before) {
+          if (
+            draft.after &&
+            draft.before &&
+            new Date(/^\d+$/.test(draft.after) ? Number(draft.after) * 1000 : draft.after).getTime() >=
+              new Date(/^\d+$/.test(draft.before) ? Number(draft.before) * 1000 : draft.before).getTime()
+          ) {
             setFilterError('Before date must be later than the from date.');
             return;
           }
           setFilterError('');
           setFilters({ ...draft });
-          setPage(0);
         }}
       >
         <label className="space-y-1 text-xs text-muted-foreground">
@@ -362,10 +429,11 @@ function OperationsList({
           ))}
         {(['after', 'before'] as const).map((key) => (
           <label className="space-y-1 text-xs text-muted-foreground" key={key}>
-            {key === 'after' ? 'From date' : 'Before date'}
+            {key === 'after' ? 'From date' : 'Before date (exclusive)'}
             <Input
               className="text-foreground"
-              type="date"
+              type="text"
+              placeholder="Local date or exact timestamp"
               value={draft[key]}
               onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
             />
@@ -410,7 +478,6 @@ function OperationsList({
           onClick={() => {
             setDraft({ ...EMPTY_FILTERS });
             setFilters({ ...EMPTY_FILTERS });
-            setPage(0);
             setFilterError('');
           }}
         >
@@ -481,7 +548,7 @@ function OperationsList({
                         </>
                       ) : collection === 'audit' ? (
                         <>
-                          <div>Account {record.actor ?? '—'}</div>
+                          <div>{record.actorName || record.actorEmail || `Account ${record.actor ?? '—'}`}</div>
                           <div className="mt-1 break-all text-xs text-muted-foreground">{record.target || '—'}</div>
                         </>
                       ) : (
@@ -554,12 +621,12 @@ function OperationsList({
         </>
       )}
       <Dialog
-        open={!!selected}
+        open={!!selectedId}
         onOpenChange={(open) => {
           if (!open) setSelected(null);
         }}
       >
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {collection === 'archive'
@@ -572,6 +639,36 @@ function OperationsList({
             </DialogTitle>
             <DialogDescription>{selected?.id ?? ''}</DialogDescription>
           </DialogHeader>
+          {collection === 'archive' && (
+            <QueryState
+              loading={selectedArchive.isPending}
+              error={selectedArchive.error}
+              retry={() => void selectedArchive.refetch()}
+            />
+          )}
+          {selected && collection === 'archive' && (
+            <div className="flex justify-between gap-3">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={rows.findIndex((row) => row.id === selected.id) <= 0}
+                onClick={() => setSelected(rows[rows.findIndex((row) => row.id === selected.id) - 1])}
+              >
+                Previous message
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  rows.findIndex((row) => row.id === selected.id) < 0 ||
+                  rows.findIndex((row) => row.id === selected.id) >= rows.length - 1
+                }
+                onClick={() => setSelected(rows[rows.findIndex((row) => row.id === selected.id) + 1])}
+              >
+                Next message
+              </Button>
+            </div>
+          )}
           {selected && (
             <RecordDetails
               key={selected.id}
@@ -581,8 +678,6 @@ function OperationsList({
                 const related = { ...EMPTY_FILTERS, text: id };
                 setDraft(related);
                 setFilters(related);
-                setPage(0);
-                setSelected(null);
               }}
             />
           )}

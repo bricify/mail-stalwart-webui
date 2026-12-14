@@ -7,6 +7,8 @@ import {
   HISTORY_STATUSES,
   STATUS_LABELS,
   count,
+  bytes,
+  ruleChanges,
   MAX_BRAND_IMAGE_BYTES,
   time,
   validateBrand,
@@ -107,8 +109,28 @@ describe('backend status contract', () => {
       active: 'Active',
       acknowledged: 'Acknowledged',
       resolved: 'Resolved',
+      partial: 'Mixed recipient outcomes',
+      unknown: 'Unknown',
     });
     expect(HISTORY_STATUSES).not.toContain('delivered');
     expect(Object.values(STATUS_LABELS)).not.toContain('Delivered');
   });
+});
+
+it('renders large storage values and distinguishes missing measurements from zero', () => {
+  expect(bytes(5 * 1024 ** 3)).toBe('5.0 GiB');
+  expect(bytes(1024 ** 4)).toBe('1.0 TiB');
+  expect(bytes(0)).toBe('0 B');
+  expect(bytes(Number.NaN)).toBe('—');
+  expect(bytes(undefined)).toBe('—');
+});
+it('shows threshold, unit and enabled changes before alert policies are saved', () => {
+  const old = { ...config.alertRules[0], kind: 'lowDiskSpace' as const, threshold: 5 * 1024 ** 3 };
+  const changed = { ...old, enabled: false, threshold: 1024 ** 3 };
+  const diff = ruleChanges([old], [changed]).join(' ');
+  expect(diff).toContain('5.0 GiB');
+  expect(diff).toContain('1.0 GiB');
+  expect(diff).toContain('disabled');
+  expect(diff).toContain('current state');
+  expect(ruleChanges([old], [])).toEqual([expect.stringContaining('Remove')]);
 });

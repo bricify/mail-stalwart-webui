@@ -83,13 +83,13 @@ export function groupByAttempt(stages: KeyedStage[]): AttemptGroup[] {
 
 export interface DeliverySummary {
   attempts: number;
-  delivered: boolean;
+  recipientAccepted: boolean;
 }
 
 export function summarizeDelivery(stages: DeliveryStage[]): DeliverySummary {
   return {
     attempts: stages.filter((s) => s.type === 'deliveryAttemptStart').length,
-    delivered: stages.some((s) => s.type === 'rcptToSuccess' || s.type === 'quitCompleted'),
+    recipientAccepted: stages.some((s) => s.type === 'rcptToSuccess'),
   };
 }
 

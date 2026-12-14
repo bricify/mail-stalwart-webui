@@ -1,253 +1,448 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useOperationsAccess } from './access';
-
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { getDashboard, type Dashboard } from './api';
-import { bytes, count, time } from './model';
-import { AccessDenied, CollectionNotice, Coverage, QueryState, Status, WorkspaceHeader } from './shared';
+import { getDashboard } from './api';
+import { count, time } from './model';
+import { AccessDenied, CollectionNotice, Coverage, QueryState, Status } from './shared';
+import { ActivityChart } from './dashboard/ActivityChart';
+import {
+  RANGES,
+  bucketLabel,
+  collectorState,
+  dashboardWindow,
+  failureLink,
+  formatCapacity,
+  historyLink,
+  offsetLabel,
+  type Range,
+  type Zone,
+} from './dashboard/model';
+
+const PATH = '/Management/CustomComponent/';
+const SELECT =
+  'h-9 min-w-0 rounded-md border bg-background px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring';
 
 export function DashboardPage() {
   const access = useOperationsAccess();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawRange = searchParams.get('range');
+  const range: Range = RANGES.some((item) => item.id === rawRange) ? (rawRange as Range) : 'today';
+  const rawZone = searchParams.get('timezone');
+  const zone: Zone = rawZone === 'utc' || rawZone === 'shanghai' ? rawZone : 'local';
   const query = useQuery({
-    queryKey: ['operations', access.identity, 'dashboard'],
+    queryKey: ['operations', access.identity, 'dashboard', range, zone],
     enabled: access.permitted,
-    queryFn: ({ signal }) => getDashboard(signal),
+    queryFn: ({ signal }) => getDashboard(signal, dashboardWindow(range, zone)),
     refetchInterval: 30_000,
   });
   if (!access.permitted) return <AccessDenied />;
   const data = query.data;
+  const window = data?.window ?? dashboardWindow(range, zone);
+  const updateSelection = (key: 'range' | 'timezone', value: string) => {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const freshness = data ? collectorState(data, query.dataUpdatedAt) : 'unavailable';
+  const collectionStatus = query.error
+    ? 'Refresh failed · showing previous data'
+    : freshness === 'current'
+      ? 'Collector current'
+      : freshness === 'stale'
+        ? 'Collector data is stale'
+        : 'Collector status unavailable';
+  const criticalWarnings = data?.collectionWarnings?.filter((warning) => !warning.includes('transactional'));
+  const historyDates = {
+    after: new Date(window.after * 1000).toISOString(),
+    before: new Date(window.before * 1000).toISOString(),
+  };
+  const failureEventsLink = `${PATH}OperationsEvents?${new URLSearchParams({ ...historyDates, category: 'deliveryFailure' })}`;
+  const otherEventsLink = `${PATH}OperationsEvents?${new URLSearchParams({ ...historyDates, category: 'nonDeliveryFailure' })}`;
+  const summary = data
+    ? [
+        {
+          label: 'Received',
+          value: data.received,
+          note: 'Accepted incoming messages',
+          to: historyLink('inbound', { ...historyDates, mode: 'messages' }),
+        },
+        {
+          label: 'Submitted',
+          value: data.sent,
+          note: 'Authenticated submissions',
+          to: historyLink('outbound', { ...historyDates, mode: 'messages' }),
+        },
+        {
+          label: 'Mail with failed attempts',
+          value: data.failedMessages,
+          note: `${count(data.failureEvents)} delivery failure events`,
+          to: failureEventsLink,
+        },
+      ]
+    : [];
   return (
-    <div className="space-y-6 py-4">
-      <WorkspaceHeader
-        title="Dashboard"
-        description="Mail activity recorded by this server. Counts and delivery events cover the retained history."
-      >
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+    <div className="min-w-0 space-y-6 py-4">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
+        <div>
+          <h1 className="page-title">Dashboard</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Mail activity and current operations.</p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+          aria-label="Refresh dashboard"
+        >
+          <RefreshCw className={query.isFetching ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
           Refresh
         </Button>
-      </WorkspaceHeader>
+      </header>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Activity period">
+          {RANGES.map((item) => (
+            <Button
+              key={item.id}
+              size="sm"
+              variant={range === item.id ? 'secondary' : 'ghost'}
+              aria-pressed={range === item.id}
+              onClick={() => updateSelection('range', item.id)}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+        <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          Timezone
+          <select
+            className={SELECT}
+            aria-label="Dashboard timezone"
+            value={zone}
+            onChange={(event) => updateSelection('timezone', event.target.value)}
+          >
+            <option value="local">Local · {localZone}</option>
+            <option value="shanghai">Asia/Shanghai</option>
+            <option value="utc">UTC</option>
+          </select>
+        </label>
+      </div>
       <QueryState loading={query.isPending} error={query.error} retry={() => void query.refetch()} />
       {data && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Coverage start={data.coverageStart} />
-            <span className="text-xs text-muted-foreground">
-              Updated {new Date(query.dataUpdatedAt).toLocaleTimeString()} · refreshes every 30 seconds
+          <section
+            aria-label="Current operations summary"
+            className="flex flex-wrap items-center gap-x-5 gap-y-1 border-y py-2 text-xs xl:hidden"
+          >
+            <span className="text-muted-foreground">Live</span>
+            <Link
+              to="/Management/x:QueuedMessage"
+              className={`inline-flex min-h-9 items-center gap-2 rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring ${data.pending > 0 ? 'text-warning' : 'text-foreground'}`}
+            >
+              Queue <span className="font-semibold tabular-nums">{count(data.pending)}</span>
+            </Link>
+            <Link
+              to={`${PATH}OperationsAlerts`}
+              className={`inline-flex min-h-9 items-center gap-2 rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring ${(data.unresolvedAlerts ?? 0) > 0 ? 'text-warning' : 'text-foreground'}`}
+            >
+              Unresolved alerts <span className="font-semibold tabular-nums">{count(data.unresolvedAlerts)}</span>
+            </Link>
+            <span role="status" className="flex min-h-7 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={`size-1.5 shrink-0 rounded-full ${query.error || freshness !== 'current' ? 'bg-warning' : 'bg-success'}`}
+              />
+              {collectionStatus}
             </span>
-          </div>
-          <CollectionNotice truncated={data.truncated} warnings={data.collectionWarnings} />
-          <dl className="grid grid-cols-2 gap-x-8 gap-y-6 border-b pb-6 sm:grid-cols-3 xl:grid-cols-6">
-            {[
-              ['Received', data.received, 'Accepted incoming messages'],
-              [
-                'Sent',
-                data.sent,
-                data.sentUnit === 'authenticated submissions'
-                  ? 'Authenticated submissions'
-                  : 'Submitted outgoing messages',
-              ],
-              ['Failures', data.failed, data.failedUnit === 'events' ? 'Recorded failure events' : 'Recorded failures'],
-              ['Pending', data.pending, 'Messages currently queued'],
-              ['Archived', data.archived, 'Retained independent copies'],
-              ['Active alerts', data.alerts, 'Not yet acknowledged'],
-            ].map(([label, value, description]) => (
-              <div key={label}>
-                <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-                <dd className="mt-2 font-display text-3xl font-semibold tracking-tight tabular-nums">
-                  {count(value as number)}
-                </dd>
-                <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-              </div>
-            ))}
-          </dl>
-          <dl className="flex flex-wrap gap-x-8 gap-y-3 text-xs">
-            <div>
-              <dt className="text-muted-foreground">Server memory</dt>
-              <dd className="mt-1 font-medium">{bytes(data.serverMemory)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Available mail storage</dt>
-              <dd className="mt-1 font-medium">{bytes(data.diskAvailableBytes)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Collector heartbeat</dt>
-              <dd className="mt-1 font-medium">{time(data.collector?.updatedAt)}</dd>
-            </div>
-          </dl>
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="section-title">Mail activity</h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Daily totals (UTC) from retained events. Relay acceptance does not confirm final mailbox delivery.
-                </p>
-              </div>
-              <div className="flex gap-4 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  <i className="block h-0.5 w-4 bg-primary" />
-                  Received
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <i className="block h-0.5 w-4 bg-foreground" />
-                  Sent
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <i className="block h-0.5 w-4 bg-destructive" />
-                  Failures
-                </span>
-              </div>
-            </div>
-            {data.series.length ? (
-              <>
-                <ActivityChart series={data.series} />
-                <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">View chart data</summary>
-                  <div className="mt-3 max-h-52 overflow-auto">
-                    <table className="w-full text-left">
-                      <thead>
-                        <tr>
-                          {['Date', 'Received', 'Sent', 'Failures'].map((name) => (
-                            <th className="p-2 font-medium" key={name}>
-                              {name}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.series.map((entry) => (
-                          <tr key={entry.date}>
-                            <td className="p-2">{entry.date}</td>
-                            <td className="p-2">{count(entry.received)}</td>
-                            <td className="p-2">{count(entry.sent)}</td>
-                            <td className="p-2">{count(entry.failed)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </details>
-              </>
-            ) : (
-              <p className="py-16 text-center text-sm text-muted-foreground">No activity has been recorded yet.</p>
-            )}
           </section>
-          <section className="space-y-3 border-t pt-6">
-            <div className="flex items-center justify-between">
-              <h2 className="section-title">Recent failures</h2>
-              <Button variant="ghost" size="sm" asChild>
-                <Link to="/Management/CustomComponent/OutboundHistory">Delivery history</Link>
-              </Button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs text-muted-foreground">
-                    {['Time', 'Message / sender', 'Recipient', 'Result', 'Details'].map((name) => (
-                      <th className="px-3 py-3 font-medium first:pl-0" key={name}>
-                        {name}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.recentFailures.map((entry) => (
-                    <tr key={entry.id} className="border-b align-top">
-                      <td className="whitespace-nowrap py-3 pr-3 text-xs text-muted-foreground">
-                        {time(entry.createdAt)}
-                      </td>
-                      <td className="min-w-44 px-3 py-3">
-                        <div>{entry.subject || entry.from || '—'}</div>
-                        <p className="mt-1 break-all text-xs text-muted-foreground">{entry.from}</p>
-                      </td>
-                      <td className="max-w-xs break-all px-3 py-3 text-xs">{entry.to?.join(', ') || '—'}</td>
-                      <td className="px-3 py-3">
-                        <Status value={entry.status} />
-                      </td>
-                      <td className="max-w-sm break-words px-3 py-3 text-xs text-muted-foreground">
-                        {entry.details || entry.event}
-                      </td>
-                    </tr>
+          <CollectionNotice truncated={data.truncated} warnings={criticalWarnings} />
+          <div className="grid min-w-0 gap-8 xl:grid-cols-[minmax(0,1fr)_18rem] xl:gap-10">
+            <div className="min-w-0 space-y-7">
+              <section aria-labelledby="period-summary-title">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="period-summary-title" className="section-title">
+                    {RANGES.find((item) => item.id === range)?.label}
+                  </h2>
+                  <span className="text-xs text-muted-foreground">
+                    {offsetLabel(window.timezoneOffset)} · {window.bucket === 'hour' ? 'Hourly' : 'Daily'} totals
+                  </span>
+                </div>
+                <dl className="grid grid-cols-2 gap-x-5 gap-y-5 border-b pb-6 sm:grid-cols-3">
+                  {summary.map((metric) => (
+                    <div key={metric.label} className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">{metric.label}</dt>
+                      <dd className="mt-1.5 font-display text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">
+                        <Link
+                          to={metric.to}
+                          className="group inline-flex items-start gap-1 rounded-sm transition-colors hover:text-brand-text focus-visible:outline-2 focus-visible:outline-ring"
+                          aria-label={`${metric.label}: ${count(metric.value)}. View history`}
+                        >
+                          {count(metric.value)}
+                          <ArrowUpRight
+                            className="mt-1 size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                            aria-hidden="true"
+                          />
+                        </Link>
+                      </dd>
+                      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{metric.note}</p>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-              {!data.recentFailures.length && (
-                <p className="py-8 text-center text-sm text-muted-foreground">No failures in retained history.</p>
-              )}
+                </dl>
+              </section>
+              <section aria-labelledby="activity-title" className="min-w-0">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="activity-title" className="section-title">
+                    Mail activity
+                  </h2>
+                  <span className="text-xs text-muted-foreground">
+                    {bucketLabel(window.after, window.timezoneOffset, 'day')} –{' '}
+                    {bucketLabel(window.before, window.timezoneOffset, 'day')}
+                  </span>
+                </div>
+                <ActivityChart series={data.series} window={window} />
+              </section>
+              <section aria-labelledby="failures-title" className="border-t pt-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="failures-title" className="section-title">
+                    Recent delivery failures
+                  </h2>
+                  <Link
+                    to={failureEventsLink}
+                    className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    Delivery history →
+                  </Link>
+                </div>
+                {data.recentFailures.length ? (
+                  <ul className="divide-y">
+                    {data.recentFailures.map((entry) => (
+                      <li key={entry.id}>
+                        <Link
+                          to={failureLink(entry)}
+                          className="group flex min-w-0 items-start justify-between gap-4 rounded-md py-4 transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <p className="truncate text-sm font-medium">{entry.subject || 'Delivery attempt'}</p>
+                            <p className="break-all text-xs text-muted-foreground">
+                              {entry.from || 'Sender unavailable'} → {entry.to?.join(', ') || 'Recipient unavailable'}
+                            </p>
+                            <p className="break-words text-xs text-muted-foreground">
+                              {entry.details ||
+                                'Open the timeline to inspect the transport response and retry history.'}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {time(entry.createdAt)} ·{' '}
+                              {entry.direction === 'inbound'
+                                ? 'Inbound'
+                                : entry.direction === 'outbound'
+                                  ? 'Outbound'
+                                  : 'Delivery'}{' '}
+                              · <Status value={entry.status} />
+                            </p>
+                          </div>
+                          <ArrowUpRight
+                            aria-hidden="true"
+                            className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transform-none"
+                          />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="border-y border-dashed py-6">
+                    <p className="text-sm">No failed delivery attempts in this period.</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Authentication, security and protocol events are counted separately.
+                    </p>
+                  </div>
+                )}
+              </section>
             </div>
-          </section>
+            <aside
+              aria-label="Current operations"
+              className="min-w-0 space-y-6 border-t pt-6 xl:border-l xl:border-t-0 xl:pl-6 xl:pt-0"
+            >
+              <section aria-labelledby="current-title">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 id="current-title" className="section-title">
+                    Current operations
+                  </h2>
+                  <span className="text-xs text-muted-foreground">Live</span>
+                </div>
+                <dl className="mt-4 divide-y">
+                  <LiveMetric
+                    label="Queued messages"
+                    value={data.pending}
+                    to="/Management/x:QueuedMessage"
+                    warning={data.pending > 0}
+                  />
+                  <LiveMetric
+                    label="Unresolved alerts"
+                    value={data.unresolvedAlerts}
+                    to={`${PATH}OperationsAlerts`}
+                    warning={(data.unresolvedAlerts ?? 0) > 0}
+                  />
+                  <LiveMetric label="Archived copies" value={data.archived} to={`${PATH}MailArchive`} />
+                </dl>
+                <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                  Current queue and unresolved alerts. Archive count covers retained copies, independent of the selected
+                  period.
+                </p>
+              </section>
+              <section className="border-t pt-5" aria-labelledby="collection-title">
+                <h2 id="collection-title" className="text-sm font-medium">
+                  Collection
+                </h2>
+                <div className="mt-3 flex items-center gap-2 text-sm">
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 rounded-full ${query.error || freshness !== 'current' ? 'bg-warning' : 'bg-success'}`}
+                  />
+                  <span>{collectionStatus}</span>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">Last heartbeat: {time(data.collector?.updatedAt)}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Updated {new Date(query.dataUpdatedAt).toLocaleTimeString()} · every 30 seconds
+                </p>
+                <Link
+                  to={`${PATH}DomainHealth`}
+                  className="mt-3 inline-block py-1 text-xs text-brand-text underline-offset-4 hover:underline"
+                >
+                  Domain health →
+                </Link>
+              </section>
+              <section className="border-t pt-5" aria-labelledby="resources-title">
+                <h2 id="resources-title" className="text-sm font-medium">
+                  Server resources
+                </h2>
+                <dl className="mt-3 space-y-3 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">Server memory</dt>
+                    <dd className="tabular-nums">{formatCapacity(data.serverMemory)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">Available mail storage</dt>
+                    <dd className="tabular-nums">{formatCapacity(data.diskAvailableBytes)}</dd>
+                  </div>
+                  {typeof data.diskUsedPercent === 'number' && (
+                    <div>
+                      <div className="mb-2 flex justify-between gap-3">
+                        <dt className="text-muted-foreground">Mail volume used</dt>
+                        <dd className="tabular-nums">{data.diskUsedPercent.toFixed(1)}%</dd>
+                      </div>
+                      <meter
+                        className="block h-2 w-full accent-current"
+                        min={0}
+                        max={100}
+                        value={data.diskUsedPercent}
+                        aria-label="Mail volume used"
+                      />
+                      {typeof data.diskTotalBytes === 'number' && (
+                        <p className="mt-1.5 text-muted-foreground">
+                          {formatCapacity(data.diskUsedBytes)} of {formatCapacity(data.diskTotalBytes)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </dl>
+              </section>
+              <section className="border-t pt-5" aria-labelledby="other-events-title">
+                <h2 id="other-events-title" className="text-sm font-medium">
+                  Other rejected events
+                </h2>
+                <p className="mt-2 font-display text-2xl font-semibold tabular-nums">
+                  <Link
+                    to={otherEventsLink}
+                    aria-label={`${count(data.securityRejectedEvents)} other rejected events. View events`}
+                    className="transition-colors hover:text-brand-text"
+                  >
+                    {count(data.securityRejectedEvents)}
+                  </Link>
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  Authentication, security or protocol failures in this period. These are events, not failed emails.
+                </p>
+                <Link
+                  to={otherEventsLink}
+                  className="mt-2 inline-block py-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  Inspect events →
+                </Link>
+              </section>
+            </aside>
+          </div>
+          <details className="border-t pt-3 text-xs text-muted-foreground">
+            <summary className="w-fit cursor-pointer py-2 hover:text-foreground">
+              Data coverage and metric definitions
+            </summary>
+            <div className="mt-3 max-w-4xl space-y-3 pb-3 leading-relaxed">
+              <Coverage start={data.coverageStart} />
+              <p>
+                Received counts accepted incoming messages. Sent counts{' '}
+                {data.sentUnit === 'authenticated submissions'
+                  ? 'Authenticated submissions'
+                  : 'submitted outgoing messages'}
+                , not confirmed external mailbox delivery. Mail with failed attempts counts distinct queued messages
+                with a failed or rejected delivery attempt; a later retry may succeed.
+              </p>
+              <p>
+                The chart shows received messages, submitted messages and Recorded failure events. They are different
+                units; no delivery success rate is calculated. Relay acceptance does not confirm final mailbox delivery.
+              </p>
+              <p>
+                {window.bucket === 'day' && window.timezoneOffset === 0
+                  ? 'Daily totals (UTC).'
+                  : `Buckets use ${offsetLabel(window.timezoneOffset)} for this request.`}{' '}
+                Local calendar dates and fixed offsets can differ around daylight-saving changes. Zero buckets mean no
+                collected activity, not proof that the server was operating throughout.
+              </p>
+              <CollectionNotice
+                warnings={data.collectionWarnings?.filter((warning) => warning.includes('transactional'))}
+              />
+              <p>
+                Missing resource measurements are shown as unavailable. A current collector heartbeat is not a complete
+                external availability check. Acknowledging an alert does not resolve its underlying condition.
+              </p>
+            </div>
+          </details>
         </>
       )}
     </div>
   );
 }
 
-function ActivityChart({ series }: { series: Dashboard['series'] }) {
-  const ceiling = Math.max(
-    4,
-    Math.ceil(Math.max(...series.flatMap((day) => [day.received, day.sent, day.failed])) / 4) * 4,
-  );
-  const x = (index: number) => (series.length === 1 ? 510 : 50 + (index * 920) / (series.length - 1));
-  const y = (value: number) => 245 - (value * 220) / ceiling;
-  const ticks = [
-    ...new Set([0, Math.floor((series.length - 1) / 3), Math.floor(((series.length - 1) * 2) / 3), series.length - 1]),
-  ];
+function LiveMetric({
+  label,
+  value,
+  to,
+  warning = false,
+}: {
+  label: string;
+  value: number | undefined;
+  to: string;
+  warning?: boolean;
+}) {
   return (
-    <div className="overflow-x-auto">
-      <svg
-        className="h-64 w-full min-w-[440px]"
-        viewBox="0 0 1000 280"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="Daily received and sent message counts and failure event counts. Exact values are available in the chart data table."
-      >
-        {[0, 1, 2, 3, 4].map((tick) => (
-          <g key={tick}>
-            <line x1={50} y1={y((ceiling * tick) / 4)} x2={970} y2={y((ceiling * tick) / 4)} stroke="var(--border)" />
-            <text x={40} y={y((ceiling * tick) / 4) + 4} textAnchor="end" fill="var(--muted-foreground)" fontSize={11}>
-              {count((ceiling * tick) / 4)}
-            </text>
-          </g>
-        ))}
-        {ticks.map((index) => (
-          <text
-            key={index}
-            x={x(index)}
-            y={269}
-            textAnchor={index === 0 ? 'start' : index === series.length - 1 ? 'end' : 'middle'}
-            fill="var(--muted-foreground)"
-            fontSize={11}
-          >
-            {series[index].date}
-          </text>
-        ))}
-        {(['received', 'sent', 'failed'] as const).map((key) => (
-          <g key={key}>
-            <polyline
-              points={series.map((entry, index) => `${x(index)},${y(entry[key])}`).join(' ')}
-              fill="none"
-              stroke={
-                key === 'received' ? 'var(--primary)' : key === 'sent' ? 'var(--foreground)' : 'var(--destructive)'
-              }
-              strokeWidth={2}
-              strokeDasharray={key === 'failed' ? '5 4' : undefined}
-              vectorEffect="non-scaling-stroke"
-            />
-            {series.length === 1 && (
-              <circle
-                cx={x(0)}
-                cy={y(series[0][key])}
-                r={3}
-                fill={
-                  key === 'received' ? 'var(--primary)' : key === 'sent' ? 'var(--foreground)' : 'var(--destructive)'
-                }
-              />
-            )}
-          </g>
-        ))}
-      </svg>
+    <div className="flex items-center justify-between gap-3 py-3">
+      <dt>
+        <Link to={to} className="text-sm underline-offset-4 hover:underline">
+          {label}
+        </Link>
+      </dt>
+      <dd className={`text-xl font-semibold tabular-nums ${warning ? 'text-warning' : ''}`}>
+        <Link to={to} aria-label={`${label}: ${count(value)}`}>
+          {count(value)}
+        </Link>
+      </dd>
     </div>
   );
 }

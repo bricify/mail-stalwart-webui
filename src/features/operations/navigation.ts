@@ -48,6 +48,12 @@ export function operationsNavigation(schema: Schema): Schema {
                 },
               };
             }
+            if ('container' in item && item.container.name === 'Domains') {
+              const existing = item.container.items.filter(
+                (entry) => entry.type !== 'link' || entry.viewName !== 'CustomComponent/DomainHealth',
+              );
+              return { container: { ...item.container, items: [...existing, child('Domain health', 'DomainHealth')] } };
+            }
             if ('container' in item && item.container.name === 'Observability') {
               const existing = item.container.items.filter(
                 (entry) =>
@@ -83,6 +89,10 @@ export function operationsNavigation(schema: Schema): Schema {
               icon: 'activity',
               items: [child('Alerts', 'OperationsAlerts'), child('Audit', 'OperationsAudit')],
             },
+          });
+        if (!items.some((item) => 'container' in item && item.container.name === 'Domains'))
+          items.push({
+            container: { name: 'Domains', icon: 'globe', items: [child('Domain health', 'DomainHealth')] },
           });
         return { ...layout, items: [link('Dashboard', 'layout-dashboard', 'OperationsDashboard'), ...items] };
       }

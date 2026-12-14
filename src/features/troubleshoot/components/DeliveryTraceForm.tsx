@@ -38,11 +38,11 @@ export function DeliveryTraceForm({ target, onTargetChange, starting, onStart }:
   return (
     <div className="mx-auto max-w-2xl space-y-3.5 pt-6">
       <div className="space-y-1 px-1 pb-1 pt-3">
-        <h1 className="page-title">{t('deliveryTrace.title', 'Delivery Trace')}</h1>
+        <h1 className="page-title">{t('deliveryTrace.probeTitle', 'SMTP delivery probe')}</h1>
         <p className="text-sm text-muted-foreground">
           {t(
-            'deliveryTrace.subtitle',
-            'Run a real outbound SMTP delivery attempt and watch every DNS lookup, TLS handshake, and SMTP command as it happens.',
+            'deliveryTrace.probeSubtitle',
+            'Inspect DNS, TLS and SMTP recipient acceptance. This probe does not send a message body or confirm final delivery.',
           )}
         </p>
       </div>

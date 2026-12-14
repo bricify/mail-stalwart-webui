@@ -2,9 +2,10 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+import { DomainHealthPage } from './DomainHealthPage';
 import { DashboardPage } from './DashboardPage';
 import { OperationsPage } from './OperationsPage';
 import { OperationsSettingsPage } from './OperationsSettingsPage';
@@ -34,12 +35,12 @@ const brand: OperationsBrand = {
 function render(page: ReactNode, fixtures: [unknown[], unknown][]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   for (const [key, data] of fixtures) client.setQueryData(key, data);
-  const output = renderToStaticMarkup(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>{page}</MemoryRouter>
-    </QueryClientProvider>,
-  );
+  const router = createMemoryRouter([
+    { path: '*', element: <QueryClientProvider client={client}>{page}</QueryClientProvider> },
+  ]);
+  const output = renderToStaticMarkup(<RouterProvider router={router} />);
   client.clear();
+  router.dispose();
   return output;
 }
 const dashboard: Dashboard = {
@@ -67,17 +68,18 @@ beforeEach(() => {
 });
 describe('operations rendering against backend response shapes', () => {
   it('makes bounded coverage, collector health and metric units visible without substituting unavailable metrics', () => {
-    const output = render(<DashboardPage />, [[['operations', 'operator', 'dashboard'], dashboard]]);
+    const output = render(<DashboardPage />, [[['operations', 'operator', 'dashboard', 'today', 'local'], dashboard]]);
     expect(output).toContain('Recorded since');
     expect(output).not.toContain('1970');
     expect(output).toContain('Totals may be incomplete');
     expect(output).toContain('Collector heartbeat is stale.');
     expect(output).toContain('Authenticated submissions');
-    expect(output).toContain('Recorded failure events');
+    expect(output).toContain('Mail with failed attempts');
     expect(output).toContain('Server memory');
     expect(output).toContain('—');
     expect(output).toContain('View chart data');
-    expect(output).toContain('Daily totals (UTC)');
+    expect(output).toContain('Hourly');
+    expect(output).toContain('Asia/Shanghai');
   });
   it('announces disabled archive capture and distinguishes retained copies from live mailbox mail', () => {
     const output = render(
@@ -150,7 +152,7 @@ describe('operations rendering against backend response shapes', () => {
   });
   it('does not render mail data at all when the operations read gate fails', () => {
     access.permitted = false;
-    const output = render(<DashboardPage />, [[['operations', 'operator', 'dashboard'], dashboard]]);
+    const output = render(<DashboardPage />, [[['operations', 'operator', 'dashboard', 'today', 'local'], dashboard]]);
     expect(output).toContain('You need impersonation and account query permissions');
     expect(output).not.toContain('Mail activity');
   });
@@ -161,11 +163,17 @@ it('uses backend transport acceptance in both the delivery filter and the row la
     <OperationsPage viewName="CustomComponent/OutboundHistory" section="Management" objectId={null} />,
     [
       [
-        ['operations', 'operator', 'outbound', EMPTY_FILTERS, 0],
+        ['operations', 'operator', 'outbound', 'messages', { ...EMPTY_FILTERS, direction: 'outbound' }, 0],
         {
           items: [
             {
               id: 'transport',
+              queueId: '123',
+              direction: 'outbound',
+              lastEventAt: 1797120000,
+              eventCount: 1,
+              archiveId: null,
+              recipients: [{ address: 'recipient@example.test', status: 'transportAccepted', lastEventAt: 1797120000 }],
               createdAt: 1797120000,
               from: 'sender@example.test',
               to: ['recipient@example.test'],
@@ -185,4 +193,48 @@ it('uses backend transport acceptance in both the delivery filter and the row la
   expect(output).toContain('>Transport accepted</span>');
   expect(output).not.toContain('<option value="delivered">');
   expect(output).not.toContain('>Delivered<');
+});
+
+it('distinguishes DNS observations, monitoring policy and disconnected integrations', () => {
+  const output = render(<DomainHealthPage />, [
+    [
+      ['operations', 'operator', 'domain-health'],
+      {
+        checkedAt: 1797120000,
+        truncated: true,
+        scope: 'DNS observation',
+        domains: [
+          {
+            domain: 'example.test',
+            checkedAt: 1797120000,
+            checks: [
+              {
+                type: 'dkim',
+                name: 'test._domainkey.example.test',
+                status: 'unknown',
+                expected: ['<script>bad</script>'],
+                observed: [],
+                details: 'Resolver timed out',
+              },
+              {
+                type: 'dmarc',
+                name: '_dmarc.example.test',
+                status: 'warning',
+                expected: [],
+                observed: ['v=DMARC1; p=none'],
+                details: 'Monitoring policy',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  ]);
+  expect(output).toContain('Not verified');
+  expect(output).toContain('Resolver timed out');
+  expect(output).toContain('Review policy');
+  expect(output).toContain('not your provider');
+  expect(output).toContain('Some domains or selectors were not checked');
+  expect(output).toContain('&lt;script&gt;');
+  expect(output).not.toContain('<script>bad');
 });

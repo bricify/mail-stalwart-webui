@@ -59,24 +59,24 @@ function StartedAgo({ startedAt }: { startedAt: number }) {
 
 function CompletionSummary({ run }: { run: DeliveryRun }) {
   const { t } = useTranslation();
-  const { attempts, delivered } = summarizeDelivery(run.stages);
+  const { attempts, recipientAccepted } = summarizeDelivery(run.stages);
   return (
     <Banner>
       <div className="flex flex-wrap items-center gap-2.5">
         <span
           className={cn(
             'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold',
-            delivered ? 'bg-success-soft text-success' : 'bg-destructive-soft text-destructive',
+            recipientAccepted ? 'bg-success-soft text-success' : 'bg-destructive-soft text-destructive',
           )}
         >
-          {delivered ? (
+          {recipientAccepted ? (
             <CircleCheck aria-hidden="true" className="size-3.5" />
           ) : (
             <CircleX aria-hidden="true" className="size-3.5" />
           )}
-          {delivered
-            ? t('deliveryTrace.deliverySuccessful', 'Delivery successful')
-            : t('deliveryTrace.deliveryFailed', 'Delivery failed')}
+          {recipientAccepted
+            ? t('deliveryTrace.recipientProbeAccepted', 'SMTP recipient probe accepted')
+            : t('deliveryTrace.recipientProbeNotAccepted', 'Recipient acceptance not confirmed')}
         </span>
         <span className="text-sm text-muted-foreground">
           {t('deliveryTrace.attemptCount', '{{count}} attempts', { count: attempts })}
@@ -87,6 +87,9 @@ function CompletionSummary({ run }: { run: DeliveryRun }) {
               })}
         </span>
       </div>
+      <p className="mt-3 text-sm text-muted-foreground">
+        No message body was sent. This checks SMTP connectivity and recipient acceptance, not final mailbox delivery.
+      </p>
     </Banner>
   );
 }

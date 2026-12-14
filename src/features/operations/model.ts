@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { AlertKind, OperationsBrand, OperationsConfig } from './api';
+import type { AlertKind, AlertRule, OperationsBrand, OperationsConfig } from './api';
 
 export const ALERT_KINDS: Record<AlertKind, string> = {
   deliveryFailures: 'Delivery failures',
@@ -22,14 +22,41 @@ export const STATUS_LABELS: Record<string, string> = {
   active: 'Active',
   acknowledged: 'Acknowledged',
   resolved: 'Resolved',
+  partial: 'Mixed recipient outcomes',
+  unknown: 'Unknown',
 };
 export const time = (value: number | null | undefined) => (value ? new Date(value * 1000).toLocaleString() : '—');
 export const count = (value: number | null | undefined) => (typeof value === 'number' ? value.toLocaleString() : '—');
 export function bytes(value: number | null | undefined): string {
-  if (value === undefined || value === null) return '—';
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit ? value.toFixed(1) : value} ${units[unit]}`;
+}
+export function ruleSummary(rule: AlertRule): string {
+  const limit =
+    rule.kind === 'lowDiskSpace' ? `free space below ${bytes(rule.threshold)}` : `threshold ${count(rule.threshold)}`;
+  const window = ['queueBacklog', 'lowDiskSpace'].includes(rule.kind)
+    ? 'current state'
+    : `${rule.windowMinutes}-minute window`;
+  return `${rule.enabled ? 'enabled' : 'disabled'} · ${ALERT_KINDS[rule.kind]} · ${limit} · ${window} · ${rule.cooldownMinutes}-minute cooldown`;
+}
+export function ruleChanges(before: AlertRule[], after: AlertRule[]): string[] {
+  const previous = new Map(before.map((rule) => [rule.id, rule]));
+  const changes: string[] = [];
+  for (const rule of after) {
+    const old = previous.get(rule.id);
+    if (!old) changes.push(`Add ${rule.name}: ${ruleSummary(rule)}`);
+    else if (JSON.stringify(old) !== JSON.stringify(rule))
+      changes.push(`${old.name}: ${ruleSummary(old)} → ${rule.name}: ${ruleSummary(rule)}`);
+    previous.delete(rule.id);
+  }
+  for (const rule of previous.values()) changes.push(`Remove ${rule.name}: ${ruleSummary(rule)}`);
+  return changes;
 }
 export function validateConfig(config: OperationsConfig): string | null {
   for (const key of ['historyDays', 'auditDays', 'archiveDays'] as const) {
