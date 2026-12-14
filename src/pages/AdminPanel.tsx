@@ -62,7 +62,7 @@ export default function AdminPanel() {
   const pageTitle = useMemo(() => {
     if (!section) return t('dashboard.title', 'Dashboard');
     if (!viewName) return section;
-    let label: string | undefined;
+    let label: string | undefined = viewName === 'CustomComponent/OperationsEvents' ? 'Event history' : undefined;
     if (label === undefined) {
       for (const entry of searchIndex) {
         if (entry.type !== 'link' || entry.viewName !== viewName) continue;
