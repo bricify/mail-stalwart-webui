@@ -33,7 +33,12 @@ export default defineConfig({
         }
         const notices = new Map<string, string>();
         const missingNotices: string[] = [];
-        for (const id of this.getModuleIds()) {
+        // CSS font assets are not necessarily present in getModuleIds().
+        // Include the declared font packages even when only their assets ship.
+        const fontManifests = Object.keys(pkg.dependencies)
+          .filter((name) => /^@fontsource(?:-variable)?\//.test(name))
+          .map((name) => path.resolve(import.meta.dirname, 'node_modules', name, 'package.json'));
+        for (const id of [...this.getModuleIds(), ...fontManifests]) {
           if (!id.includes(`${path.sep}node_modules${path.sep}`)) continue;
           let directory = path.dirname(id.split('?')[0]);
           while (directory !== path.dirname(directory)) {
