@@ -85,6 +85,7 @@ export function FieldRow({ field, formField, value, onChange, error, readOnly: f
   const topLevel = scope.path.length === 0;
   const referencesLocked =
     ft.type === 'objectId' && ctx.isCommunity && !!resolveObject(ctx.schema, ft.objectName)?.enterprise;
+  if (referencesLocked && ctx.hideEnterprise) return null;
   const locked = isEnterpriseLockedIn(ctx, field.enterprise);
   const readOnly =
     scope.readOnly ||

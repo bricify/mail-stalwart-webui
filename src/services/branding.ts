@@ -29,6 +29,8 @@ export interface PublicBrand {
   logoDark: string | null;
   icon: string | null;
   style: BrandStyle | null;
+  footerText: string | null;
+  cookieNotice: string | null;
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -63,6 +65,8 @@ export function parsePublicBrand(json: unknown, base: string): PublicBrand {
   const scheme = s?.colorScheme;
   return {
     displayName: text(d.displayName),
+    footerText: text(d.footerText),
+    cookieNotice: text(d.cookieNotice),
     logo: imagePath(d.logo, base),
     logoDark: imagePath(d.logoDark, base),
     icon: imagePath(d.icon, base),
@@ -85,6 +89,14 @@ const CACHE_KEY = 'stalwart-brand';
 const CACHE_ENTRIES = 4;
 
 let fetchedThisLoad = false;
+
+export function clearBrandingCache() {
+  try {
+    localStorage.removeItem(CACHE_KEY);
+  } catch {
+    /* Storage may be unavailable. */
+  }
+}
 
 function readCache(): Record<string, unknown> {
   try {

@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRight, Loader2 } from 'lucide-react';
 
 import Logo from '@/components/common/Logo';
+import { useBrand } from '@/data/branding';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +20,7 @@ import { useAuthStore } from '@/stores/authStore';
 
 export default function LoginPage() {
   const { t } = useTranslation();
+  const { brand } = useBrand();
   const location = useLocation();
   const originalPath = (location.state as { from?: string } | null)?.from ?? null;
   const [username, setUsername] = useState('');
@@ -97,6 +99,12 @@ export default function LoginPage() {
           </Button>
         </form>
       </div>
+      {(brand?.footerText || brand?.cookieNotice) && (
+        <footer className="relative mt-5 max-w-[400px] space-y-2 px-4 text-center text-xs text-muted-foreground">
+          {brand.footerText && <p className="whitespace-pre-wrap break-words">{brand.footerText}</p>}
+          {brand.cookieNotice && <p className="whitespace-pre-wrap break-words">{brand.cookieNotice}</p>}
+        </footer>
+      )}
     </div>
   );
 }

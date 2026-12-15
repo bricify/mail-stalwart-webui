@@ -1,0 +1,13 @@
+diff --git a/src/pages/AdminPanel.tsx b/src/pages/AdminPanel.tsx
+index c49da5c..62a50e8 100644
+--- a/src/pages/AdminPanel.tsx
++++ b/src/pages/AdminPanel.tsx
+@@ -76,7 +76,7 @@ export default function AdminPanel() {
+     const name = label ?? friendlyName(viewName);
+     const title = id === 'new' ? t('form.createTitle', 'Create {{name}}', { name }) : name;
+     return `${title} · ${section}`;
+-  }, [section, viewName, id, searchIndex, schema, t]);
++  }, [section, viewName, id, searchIndex, t]);
+ 
+   useDocumentTitle(pageTitle);
+ 

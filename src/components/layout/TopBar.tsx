@@ -6,7 +6,7 @@
 
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { LogOut, Menu, Moon, Search, Sparkles, Sun, User } from 'lucide-react';
+import { LogOut, Menu, Moon, Search, Sun, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import {
@@ -22,13 +22,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import Logo from '@/components/common/Logo';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { EnterpriseUpsell } from '@/components/common/EnterpriseUpsell';
 import { DynamicIcon } from '@/components/common/DynamicIcon';
 import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
 import { buildEndSessionUrl, getPostLogoutRedirectUri } from '@/services/auth/oauth';
 import { useEffect, useState } from 'react';
-import { useIsCommunity } from '@/hooks/usePermissions';
 import { SIDEBAR_ID } from './sidebarContext';
 import { useLayoutNavigation } from './useLayoutNavigation';
 
@@ -40,16 +38,22 @@ export function TopBar() {
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const switchAccount = useAuthStore((s) => s.switchAccount);
   const logout = useAuthStore((s) => s.logout);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
-  const isCommunity = useIsCommunity();
   const { layouts: navigableLayouts, landingPath } = useLayoutNavigation();
-  const [upsellOpen, setUpsellOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const onBreakpoint = (event: MediaQueryListEvent) => setSidebarOpen(event.matches);
+    desktop.addEventListener('change', onBreakpoint);
+    return () => desktop.removeEventListener('change', onBreakpoint);
+  }, [setSidebarOpen]);
 
   useEffect(() => {
     function handleGlobalKeyDown(e: KeyboardEvent) {
@@ -63,7 +67,7 @@ export function TopBar() {
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 flex h-16 items-center gap-4 bg-background/80 px-4 backdrop-blur-xl backdrop-saturate-150 sm:px-5">
+    <header className="sticky top-0 z-40 flex h-16 items-center gap-2 bg-background/80 px-4 sm:gap-4 backdrop-blur-xl backdrop-saturate-150 sm:px-5">
       <Button
         variant="ghost"
         size="icon"
@@ -78,7 +82,10 @@ export function TopBar() {
 
       <Tooltip>
         <TooltipTrigger asChild>
-          <Link to="/" className="flex shrink-0 items-center md:w-[228px]">
+          <Link
+            to="/"
+            className="flex min-w-0 flex-1 items-center overflow-hidden md:w-[228px] md:flex-none md:shrink-0"
+          >
             <Logo />
           </Link>
         </TooltipTrigger>
@@ -104,9 +111,7 @@ export function TopBar() {
         </button>
       </div>
 
-      <div className="ml-auto flex items-center gap-1.5">
-        {isCommunity && <EnterpriseUpsell open={upsellOpen} onClose={() => setUpsellOpen(false)} />}
-
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <Button
           variant="ghost"
           size="icon"
@@ -170,16 +175,17 @@ export function TopBar() {
               </>
             )}
 
-            {isCommunity && (
-              <>
-                <DropdownMenuItem onClick={() => setUpsellOpen(true)}>
-                  <Sparkles aria-hidden="true" className="mr-2 h-4 w-4" />
-                  {t('tryEnterprise', 'Try Enterprise')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-
+            <DropdownMenuItem asChild>
+              <a href={__WEBUI_SOURCE_URL__} target="_blank" rel="noopener noreferrer">
+                WebUI source · AGPL-3.0
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href={__SERVER_SOURCE_URL__} target="_blank" rel="noopener noreferrer">
+                Server source · AGPL-3.0
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() => {
                 const endSessionEndpoint = useAuthStore.getState().endSessionEndpoint;

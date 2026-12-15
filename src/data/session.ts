@@ -17,6 +17,9 @@ import { useAuthStore, type AccountInfo } from '@/stores/authStore';
 import { useSchemaStore } from '@/stores/schemaStore';
 import { useAccountStore } from '@/stores/accountStore';
 import { setLocale } from '@/i18n';
+import { communitySchema } from '@/lib/communitySchema';
+import { operationsNavigation } from '@/features/operations/navigation';
+import { isCommunityEdition } from '@/lib/permissions';
 
 export interface SessionInfo {
   accounts: Record<string, AccountInfo>;
@@ -62,7 +65,8 @@ export async function initializeSession(signal?: AbortSignal): Promise<true> {
   useAuthStore
     .getState()
     .setSession(info.accounts, info.primaryAccountId, info.apiUrl, info.maxObjectsInGet, info.maxObjectsInSet);
-  useSchemaStore.getState().setSchema(schema);
+  const mailSchema = operationsNavigation(schema);
+  useSchemaStore.getState().setSchema(isCommunityEdition(account.edition) ? communitySchema(mailSchema) : mailSchema);
   useAccountStore.getState().setAccountInfo(account.permissions, account.edition, account.locale);
   setLocale(account.locale);
   return true;

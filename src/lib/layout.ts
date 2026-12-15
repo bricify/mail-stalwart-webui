@@ -31,7 +31,7 @@ function checkSpecialLink(
   const backing = rule.backingObject ? resolveObject(schema, rule.backingObject) : null;
   if (rule.backingObject && !backing) return { visible: false, enterprise: false };
 
-  const permitted = hasPerm ? hasPerm(rule.permission) : true;
+  const permitted = hasPerm ? [rule.permission, ...(rule.allPermissions ?? [])].every(hasPerm) : true;
   const readable = backing && canGet ? canGet(backing.permissionPrefix) : true;
   return { visible: permitted && readable, enterprise: rule.enterprise ?? backing?.enterprise ?? false };
 }

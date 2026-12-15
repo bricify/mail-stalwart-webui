@@ -1,0 +1,41 @@
+name: Community checks
+on:
+  push:
+    branches: [main, feature/mail-optimization]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          fetch-tags: false
+      - name: Fetch only selected commit and complete main lineage
+        env:
+          COMMUNITY_CANDIDATE: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMUNITY_CANDIDATE"
+          git config --replace-all remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+          git config remote.origin.tagOpt --no-tags
+          depth_args=()
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth_args=(--unshallow); fi
+          git fetch --no-tags "${depth_args[@]}" origin "$COMMUNITY_CANDIDATE" '+refs/heads/main:refs/remotes/origin/main'
+      - name: Community history gate
+        run: |
+          python3 tools/test_clean_history.py
+          python3 tools/check_clean_history.py --main-ref refs/remotes/origin/main
+      - run: python3 tools/test_community_gate.py
+      - run: python3 tools/check_community.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run lint
+      - run: npm run build

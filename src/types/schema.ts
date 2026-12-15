@@ -382,4 +382,3 @@ export interface LayoutSubItemLink {
   name: string;
   viewName: string;
 }
-

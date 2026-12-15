@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "approvedRoot": "3cd86be135e7e4663ecc5b5941cf2dc8e3f25b17",
+  "upstreamCommit": "41eacd5615ff382211940f209cfd9ca7c305fc6a",
+  "legacyMain": "eef0a70dabe2de030501d0743a21d84065f32f64",
+  "rulesSHA256": "a55775ae9c816b37edb787aa9d3fcf73747571190a1850eb288ba7d10e89fd92",
+  "patchSHA256": "a3a618848fd549491072925ddfe68416f2c8d8b1afd4d7ac93af3df90a102c29"
+}
